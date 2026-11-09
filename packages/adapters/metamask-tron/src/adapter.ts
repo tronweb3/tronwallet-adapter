@@ -71,8 +71,10 @@ export class MetaMaskAdapter extends AddonAdapter {
      * that has since been torn down.
      */
     private _connectionGeneration = 0;
-    private _transport: Transport;
-    private _client: MultichainApiClient;
+    // Not created on the server: the SDK client connects to the extension, and so touches
+    // `window`, as soon as it is constructed. Every use sits behind a connected-state check.
+    private _transport!: Transport;
+    private _client!: MultichainApiClient;
 
     /**
      * Creates an instance of MetaMaskAdapter.
@@ -86,33 +88,41 @@ export class MetaMaskAdapter extends AddonAdapter {
             // a validated default. `commonConfig` has already been merged by the base class.
             ...omitUndefined(config),
         };
+        if (!isInBrowser()) {
+            this.setState(AdapterState.NotFound);
+            return;
+        }
         this._transport = getDefaultTransport();
         this._client = getMultichainClient({ transport: this._transport });
         this._checkWalletPromise = this._doCheckWallet();
         this._selectedAddressOnPageLoadPromise = this.getInitialSelectedAddress();
         // Auto-restore session on page refresh
-        this._checkWalletPromise.then(() => {
-            if (this._readyState === WalletReadyState.Found) {
-                this.tryRestoringSession()
-                    .then(async () => {
-                        if (this.address) {
-                            try {
-                                await this.checkSecurity();
-                            } catch {
-                                this.setAddress(null);
-                                this.setState(AdapterState.Disconnect);
-                                return;
+        this._checkWalletPromise
+            .then(() => {
+                if (this._readyState === WalletReadyState.Found) {
+                    this.tryRestoringSession()
+                        .then(async () => {
+                            if (this.address) {
+                                try {
+                                    await this.checkSecurity();
+                                } catch {
+                                    this.setAddress(null);
+                                    this.setState(AdapterState.Disconnect);
+                                    return;
+                                }
+                                this.startListeners();
+                                this.setState(AdapterState.Connected);
+                                this.emit('connect', this.address);
                             }
-                            this.startListeners();
-                            this.setState(AdapterState.Connected);
-                            this.emit('connect', this.address);
-                        }
-                    })
-                    .catch((error) => {
-                        console.warn('Failed to auto-restore session:', error);
-                    });
-            }
-        });
+                        })
+                        .catch((error) => {
+                            console.warn('Failed to auto-restore session:', error);
+                        });
+                }
+            })
+            .catch((error) => {
+                console.warn('Failed to detect MetaMask:', error);
+            });
     }
 
     /** Gets the current connected address. */
@@ -448,7 +458,8 @@ export class MetaMaskAdapter extends AddonAdapter {
      * @returns A promise that resolves when the wallet check is complete.
      */
     private async _doCheckWallet(): Promise<void> {
-        if (this._readyState === WalletReadyState.Loading) {
+        // The SDK's detection touches `window`, so on the server the wallet is simply not found.
+        if (!isInBrowser() || this._readyState === WalletReadyState.Loading) {
             return;
         }
         this._readyState = WalletReadyState.Loading;
@@ -692,7 +703,12 @@ export class MetaMaskAdapter extends AddonAdapter {
         if (this._scope === scope) {
             return;
         }
-        localStorage.setItem('metamaskAdapterScope', scope ?? '');
+        try {
+            localStorage.setItem('metamaskAdapterScope', scope ?? '');
+        } catch {
+            // Storage can be unavailable (private mode, blocked site data, quota); the scope
+            // then just isn't restored on the next page load.
+        }
         this._scope = scope;
 
         if (!this._scope) {
@@ -710,7 +726,12 @@ export class MetaMaskAdapter extends AddonAdapter {
      * @returns The restored scope, or undefined if not found.
      */
     private restoreScope(): Scope | undefined {
-        const scope = localStorage.getItem('metamaskAdapterScope');
+        let scope: string | null = null;
+        try {
+            scope = localStorage.getItem('metamaskAdapterScope');
+        } catch {
+            // See setScope: unavailable storage means there is nothing to restore.
+        }
         return scope ? (scope as Scope) : undefined;
     }
 

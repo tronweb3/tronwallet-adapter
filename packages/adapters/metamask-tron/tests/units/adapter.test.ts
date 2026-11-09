@@ -128,15 +128,26 @@ describe('MetaMaskAdapter', () => {
             expect(internals._switchChainPromise).toBeNull();
         });
 
-        test('should release the mutex when setScope() throws', async () => {
+        test('should still switch chain when localStorage throws', async () => {
             const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
                 throw new Error('localStorage is full');
             });
             const { adapter, internals } = createConnectedAdapter(vi.fn().mockResolvedValue(sessionWithNileAccount()));
 
-            await expect(adapter.switchChain(NILE_CHAIN_ID)).rejects.toThrow('localStorage is full');
+            await expect(adapter.switchChain(NILE_CHAIN_ID)).resolves.toBeUndefined();
+            expect(internals._scope).toEqual(Scope.NILE);
             expect(internals._switchChainPromise).toBeNull();
             setItem.mockRestore();
+        });
+
+        test('restores no scope when localStorage throws', () => {
+            const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+                throw new Error('access denied');
+            });
+            const { internals } = createConnectedAdapter(vi.fn());
+
+            expect((internals as any).restoreScope()).toBeUndefined();
+            getItem.mockRestore();
         });
 
         test('should release the mutex when the wallet is not connected', async () => {
