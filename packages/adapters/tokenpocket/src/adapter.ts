@@ -73,6 +73,11 @@ export class TokenPocketAdapter extends AddonAdapter {
         this._wallet = null;
         this._address = null;
 
+        if (!isInBrowser()) {
+            this._readyState = WalletReadyState.NotFound;
+            this.setState(AdapterState.NotFound);
+            return;
+        }
         if (isInMobileBrowser() && supportTokenPocket()) {
             this._readyState = WalletReadyState.Found;
             this._updateWallet().then(() => {
