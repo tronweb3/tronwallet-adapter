@@ -231,16 +231,19 @@ export class BitKeepAdapter extends AddonAdapter {
         let times = 0;
         const maxTimes = Math.floor(this.config.checkTimeout / 200);
         const check = async () => {
-            if (this._wallet && this._wallet?.tron.ready) {
+            // Count the tick before touching the wallet, so a throw below can never keep the
+            // interval from reaching its timeout.
+            if (times++ > maxTimes) {
+                this.checkReadyInterval && clearInterval(this.checkReadyInterval);
+                this.checkReadyInterval = null;
+                return;
+            }
+            // `tron` is undefined when `window.bitkeep.tronLink` was missing at `_updateWallet`.
+            if (this._wallet?.tron?.ready) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
                 this.emit('connect', this.address || '');
-            } else if (times > maxTimes) {
-                this.checkReadyInterval && clearInterval(this.checkReadyInterval);
-                this.checkReadyInterval = null;
-            } else {
-                times++;
             }
         };
         this.checkReadyInterval = setInterval(check, 200);
@@ -317,7 +320,7 @@ export class BitKeepAdapter extends AddonAdapter {
             } else {
                 const tronWeb = window.bitkeep?.tronWeb as unknown as TronWeb;
                 this._wallet = {
-                    tron: window.bitkeep.tronLink as unknown as TronLinkWallet,
+                    tron: window.bitkeep?.tronLink as unknown as TronLinkWallet,
                     tronWeb,
                 };
             }
