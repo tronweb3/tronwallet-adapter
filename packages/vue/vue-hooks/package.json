@@ -40,6 +40,9 @@
         "package": "shx echo '{ \"type\": \"commonjs\" }' > lib/cjs/package.json",
         "test": "vitest run"
     },
+    "peerDependencies": {
+        "vue": "^3.3.0"
+    },
     "dependencies": {
         "@tronweb3/tronwallet-abstract-adapter": "workspace:^",
         "@tronweb3/tronwallet-adapter-tronlink": "workspace:^"
