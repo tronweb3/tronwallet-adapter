@@ -31,6 +31,7 @@ import {
     scopeToNetworkType,
     isSessionChangedEvent,
     openMetaMaskApp,
+    utf8ToBase64,
 } from './utils.js';
 import type { BaseAdapterConfig } from '@tronweb3/tronwallet-abstract-adapter';
 
@@ -283,7 +284,7 @@ export class MetaMaskAdapter extends AddonAdapter {
     async signMessage(message: string): Promise<string> {
         const { scope, address } = this.requireConnected();
         try {
-            const base64Message = Buffer.from(message).toString('base64');
+            const base64Message = utf8ToBase64(message);
             const result = await this._client.invokeMethod({
                 scope,
                 request: {

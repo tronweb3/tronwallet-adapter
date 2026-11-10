@@ -114,3 +114,18 @@ export function openMetaMaskApp() {
     }
     return false;
 }
+
+/**
+ * Encodes a string as base64 of its UTF-8 bytes, matching Node's `Buffer.from(str).toString('base64')`
+ * without relying on `Buffer`, which browsers do not provide.
+ * @param str - The string to encode.
+ * @returns The base64 string.
+ */
+export function utf8ToBase64(str: string): string {
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+}

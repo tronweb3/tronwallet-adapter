@@ -485,6 +485,24 @@ describe('MetaMaskAdapter', () => {
                 request: { params: { address: ADDRESS } },
             });
         });
+
+        test('signMessage should base64-encode the UTF-8 message without Buffer', async () => {
+            const invokeMethod = vi.fn().mockResolvedValue({ signature: 'sig' });
+            const { adapter } = createConnectedAdapterWithClient({
+                invokeMethod,
+                onNotification: () => () => undefined,
+            });
+            vi.stubGlobal('Buffer', undefined);
+
+            try {
+                await expect(adapter.signMessage('héllo 你好 🙂')).resolves.toEqual('sig');
+            } finally {
+                vi.unstubAllGlobals();
+            }
+            expect(invokeMethod.mock.calls[0][0]).toMatchObject({
+                request: { method: 'signMessage', params: { message: 'aMOpbGxvIOS9oOWlvSDwn5mC', address: ADDRESS } },
+            });
+        });
     });
 
     describe('disconnect during an in-flight connect', () => {
