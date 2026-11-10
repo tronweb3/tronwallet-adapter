@@ -223,5 +223,37 @@ describe('BitKeepAdapter - extended', () => {
             expect(adapter.address).toBe(ADDRESS);
             expect(onConnect).toHaveBeenCalledWith(ADDRESS);
         });
+
+        test('does not emit connect when the security check rejects the newly ready wallet', async () => {
+            const wallet = makeWallet();
+            wallet.tron.ready = false;
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+
+            vi.spyOn(adapter as any, 'checkSecurity').mockRejectedValue(new Error('blocked'));
+            wallet.tron.ready = true;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(onConnect).not.toHaveBeenCalled();
+        });
+
+        test('stays disconnected without connect when a ready wallet has no address', async () => {
+            const wallet = makeWallet('');
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(1500);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(adapter.connected).toBe(false);
+            expect(adapter.address).toBeNull();
+            expect(onConnect).not.toHaveBeenCalled();
+            expect((adapter as any).checkReadyInterval).toBeNull();
+        });
     });
 });

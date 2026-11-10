@@ -206,5 +206,22 @@ describe('ImTokenAdapter - extended', () => {
             expect(adapter.state).toBe(AdapterState.Disconnect);
             expect(onConnect).not.toHaveBeenCalled();
         });
+
+        test('stays disconnected without connect when a ready wallet has no address', async () => {
+            const wallet = makeWallet('');
+            (window as any).imToken = {};
+            (window as any).tronWeb = wallet.tronWeb;
+            (window as any).tronWeb.ready = true;
+            const adapter = new ImTokenAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(adapter.connected).toBe(false);
+            expect(adapter.address).toBeNull();
+            expect(onConnect).not.toHaveBeenCalled();
+            expect((adapter as any).checkReadyInterval).toBeNull();
+        });
     });
 });

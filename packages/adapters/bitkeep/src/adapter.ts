@@ -243,7 +243,9 @@ export class BitKeepAdapter extends AddonAdapter {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
-                this.emit('connect', this.address || '');
+                if (this.connected) {
+                    this.emit('connect', this.address || '');
+                }
             }
         };
         this.checkReadyInterval = setInterval(check, 200);
@@ -325,8 +327,9 @@ export class BitKeepAdapter extends AddonAdapter {
                 };
             }
             const ready = this._wallet.tron?.ready;
-            address = ready ? this._wallet.tronWeb.defaultAddress?.base58 || null : '';
-            if (ready) {
+            address = ready ? this._wallet.tronWeb?.defaultAddress?.base58 || null : null;
+            // A ready wallet can still have no account, e.g. while locked; that is not a connection.
+            if (ready && address) {
                 // Only run the security check once the wallet is actually connected.
                 try {
                     await this.checkSecurity();
@@ -338,7 +341,9 @@ export class BitKeepAdapter extends AddonAdapter {
                 state = AdapterState.Connected;
             } else {
                 state = AdapterState.Disconnect;
-                this.checkForWalletReady();
+                if (!ready) {
+                    this.checkForWalletReady();
+                }
             }
         } else {
             this._wallet = null;

@@ -172,4 +172,27 @@ describe('FoxWalletAdapter - extended', () => {
             await expect(res).resolves.toBe(false);
         });
     });
+
+    describe('ready polling', () => {
+        test('does not emit connect when the security check rejects the newly available account', async () => {
+            Object.defineProperty(navigator, 'userAgent', {
+                value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148',
+                configurable: true,
+            });
+            const wallet = makeWallet('');
+            (window as any).foxwallet = { tronLink: { ...wallet.tron, tronWeb: wallet.tronWeb } };
+            const adapter = new FoxWalletAdapter({ checkTimeout: 1000, openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            vi.spyOn(adapter as any, 'checkSecurity').mockRejectedValue(new Error('blocked'));
+            wallet.tronWeb.defaultAddress.base58 = ADDRESS;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(onConnect).not.toHaveBeenCalled();
+        });
+    });
 });

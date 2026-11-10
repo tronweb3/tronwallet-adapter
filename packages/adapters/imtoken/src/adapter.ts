@@ -290,7 +290,8 @@ export class ImTokenAdapter extends AddonAdapter {
                 request: () => Promise.resolve(null),
             };
             address = this._wallet.tronWeb.defaultAddress?.base58 || null;
-            if (this._wallet.ready) {
+            // A ready wallet can still have no account, e.g. while locked; that is not a connection.
+            if (this._wallet.ready && address) {
                 // Only run the security check once the wallet is actually connected.
                 try {
                     await this.checkSecurity();
@@ -302,7 +303,9 @@ export class ImTokenAdapter extends AddonAdapter {
                 state = AdapterState.Connected;
             } else {
                 state = AdapterState.Disconnect;
-                this.checkForWalletReady();
+                if (!this._wallet.ready) {
+                    this.checkForWalletReady();
+                }
             }
         } else {
             this._wallet = null;

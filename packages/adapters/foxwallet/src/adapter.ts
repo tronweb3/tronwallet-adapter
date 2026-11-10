@@ -230,7 +230,9 @@ export class FoxWalletAdapter extends AddonAdapter {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
-                this.emit('connect', this.address || '');
+                if (this.connected) {
+                    this.emit('connect', this.address || '');
+                }
             } else if (times > maxTimes) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
