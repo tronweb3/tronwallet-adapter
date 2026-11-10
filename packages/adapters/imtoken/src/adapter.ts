@@ -199,11 +199,14 @@ export class ImTokenAdapter extends AddonAdapter {
         let times = 0;
         const maxTimes = Math.floor(this.config.checkTimeout / 200);
         const check = async () => {
-            if (this._wallet && this._wallet.ready) {
+            // `_wallet.ready` is a copy taken when `_updateWallet` ran, so read the live flag.
+            if (supportImToken() && window.tronWeb?.ready) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
-                this.emit('connect', this.address || '');
+                if (this.connected) {
+                    this.emit('connect', this.address || '');
+                }
             } else if (times > maxTimes) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;

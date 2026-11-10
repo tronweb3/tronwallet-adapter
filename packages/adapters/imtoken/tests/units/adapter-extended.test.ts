@@ -167,4 +167,44 @@ describe('ImTokenAdapter - extended', () => {
             await expect(res).resolves.toBe(false);
         });
     });
+
+    describe('ready polling', () => {
+        test('connects once tronWeb becomes ready after injection', async () => {
+            const wallet = makeWallet();
+            wallet.tronWeb.ready = false as any;
+            (window as any).imToken = {};
+            (window as any).tronWeb = wallet.tronWeb;
+            const adapter = new ImTokenAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            (window as any).tronWeb.ready = true;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(adapter.address).toBe(ADDRESS);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('does not emit connect when the security check rejects the ready wallet', async () => {
+            const wallet = makeWallet();
+            wallet.tronWeb.ready = false as any;
+            (window as any).imToken = {};
+            (window as any).tronWeb = wallet.tronWeb;
+            const adapter = new ImTokenAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+
+            vi.spyOn(adapter as any, 'checkSecurity').mockRejectedValue(new Error('blocked'));
+            (window as any).tronWeb.ready = true;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(onConnect).not.toHaveBeenCalled();
+        });
+    });
 });
