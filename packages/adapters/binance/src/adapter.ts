@@ -171,11 +171,16 @@ export class BinanceWalletAdapter extends AddonAdapter {
      */
     async network(): Promise<Network> {
         try {
-            await this._checkWallet();
+            const usingWalletConnect = !!this._walletConnectAdapter && !this._provider;
+            // The WalletConnect fallback runs without an injected provider, so detection would
+            // report NotFound and `_updateProvider()` would wipe the connected address and state.
+            if (!usingWalletConnect) {
+                await this._checkWallet();
+            }
             if (this.state !== AdapterState.Connected) throw new WalletDisconnectedError();
 
             // If using WalletConnect fallback, delegate to WalletConnect adapter
-            if (this._walletConnectAdapter && !this._provider) {
+            if (usingWalletConnect) {
                 // WalletConnect doesn't expose network() method, return default network from config
                 const networkType = this.config.walletConnectConfig?.network as string;
                 const chainIdMap: Record<string, string> = {

@@ -371,6 +371,30 @@ describe('BinanceWalletAdapter', () => {
             expect(net.chainId).toBe('0x2b6653dc');
         });
 
+        it('keeps a WalletConnect fallback connection when no injected provider is found', async () => {
+            const adapter = makeAdapter({
+                walletConnectConfig: { network: 'Nile' } as any,
+            });
+            // Let the constructor's failed detection leave the cache, as it has long before a
+            // real dapp calls network(); otherwise _checkWallet() replays it and skips re-detection.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            (adapter as any)._readyState = WalletReadyState.NotFound;
+            (adapter as any)._state = AdapterState.Connected;
+            (adapter as any)._address = ADDRESS;
+            (adapter as any)._walletConnectAdapter = { address: ADDRESS } as any;
+            (adapter as any)._provider = null;
+            const onStateChanged = vi.fn();
+            adapter.on('stateChanged', onStateChanged);
+
+            const net = await adapter.network();
+
+            expect(net.networkType).toBe(NetworkType.Nile);
+            expect(net.chainId).toBe('0xcd8690dc');
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(adapter.address).toBe(ADDRESS);
+            expect(onStateChanged).not.toHaveBeenCalled();
+        });
+
         it('returns NetworkType.Unknown for an unknown WalletConnect network', async () => {
             const adapter = makeAdapter({
                 walletConnectConfig: { network: 'UnknownNet' } as any,
