@@ -43,7 +43,7 @@
     },
     "dependencies": {
         "@tronweb3/tronwallet-abstract-adapter": "workspace:^",
-        "@tronweb3/walletconnect-tron": "4.0.3",
+        "@tronweb3/walletconnect-tron": "4.0.4",
         "@walletconnect/types": "2.23.9"
     },
     "devDependencies": {

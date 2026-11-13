@@ -50,3 +50,5 @@ overrides:
     '@babel/cli>chokidar': '4.0.3'
     'zod@<4.6.6': '4.6.6'
     '@babel/core@>=7.0.0 <7.29.6': '7.29.6'
+minimumReleaseAgeExclude:
+    - '@tronweb3/walletconnect-tron@4.0.4'
