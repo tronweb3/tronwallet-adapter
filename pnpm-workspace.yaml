@@ -18,9 +18,6 @@ allowBuilds:
     sharp: true
     utf-8-validate: true
 overrides:
-    '@ledgerhq/devices': '6.27.1'
-    '@ledgerhq/hw-transport': '6.27.1'
-    '@ledgerhq/hw-transport-webhid': '6.27.1'
     minimatch: '10.2.6'
     postcss: '8.5.23'
     'ws@>=8.0.0 <8.21.0': '8.21.0'

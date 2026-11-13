@@ -5,9 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@ledgerhq/devices': 6.27.1
-  '@ledgerhq/hw-transport': 6.27.1
-  '@ledgerhq/hw-transport-webhid': 6.27.1
   minimatch: 10.2.6
   postcss: 8.5.23
   ws@>=8.0.0 <8.21.0: 8.21.0
@@ -757,11 +754,11 @@ importers:
         specifier: 6.35.6
         version: 6.35.6(debug@4.4.3(supports-color@7.2.0))(react@19.0.0)(supports-color@7.2.0)
       '@ledgerhq/hw-transport':
-        specifier: 6.27.1
-        version: 6.27.1
+        specifier: 6.35.5
+        version: 6.35.5
       '@ledgerhq/hw-transport-webhid':
-        specifier: 6.27.1
-        version: 6.27.1
+        specifier: 6.36.0
+        version: 6.36.0
       '@tronweb3/abstract-adapter-evm':
         specifier: workspace:^
         version: link:../abstract-adapter
@@ -778,6 +775,9 @@ importers:
       '@types/w3c-web-hid':
         specifier: 1.0.6
         version: 1.0.6
+      ethers:
+        specifier: 6.15.0
+        version: 6.15.0(bufferutil@4.0.8)(utf-8-validate@6.0.3)
       shx:
         specifier: 0.3.4
         version: 0.3.4
@@ -956,11 +956,11 @@ importers:
         specifier: 6.29.2
         version: 6.29.2
       '@ledgerhq/hw-transport':
-        specifier: 6.27.1
-        version: 6.27.1
+        specifier: 6.35.5
+        version: 6.35.5
       '@ledgerhq/hw-transport-webhid':
-        specifier: 6.27.1
-        version: 6.27.1
+        specifier: 6.36.0
+        version: 6.36.0
       '@tronweb3/tronwallet-abstract-adapter':
         specifier: 'workspace:'
         version: link:../abstract-adapter
@@ -2779,6 +2779,12 @@ packages:
   '@ledgerhq/devices@6.27.1':
     resolution: {integrity: sha512-jX++oy89jtv7Dp2X6gwt3MMkoajel80JFWcdc0HCouwDsV1mVJ3SQdwl/bQU0zd8HI6KebvUP95QTwbQLLK/RQ==}
 
+  '@ledgerhq/devices@8.15.1':
+    resolution: {integrity: sha512-o4XEHiwPytnZxYUnOC5JoHX5TPDJpeMXPfXjwhsXVJ9LAbahxQWzC37Iuzk8ZY/oC2yDptzqjs/qNP2y9D9vCA==}
+
+  '@ledgerhq/devices@8.16.0':
+    resolution: {integrity: sha512-brXLPzkvGM3D5YNsWQ25P5G4SmWdSNBed9W8wKoOIRLGdRfvE+bg9mzFty0iZ+aRLBkLoXwX7xKIL9zUi6LBKQ==}
+
   '@ledgerhq/domain-service@1.8.6':
     resolution: {integrity: sha512-bSMHDR+SIB3alJyYBCY9NB8wt+nIHHSQzr9oLo5a4SDWIGDuMlIQyVu1f6Nr5MpvKj95LjD6qyRWV+6OR9uNfw==}
 
@@ -2787,6 +2793,11 @@ packages:
 
   '@ledgerhq/errors@6.36.0':
     resolution: {integrity: sha512-o2Q5hNvf2TzAzlH8ORAozppRbzixRPYDfmSQrP7FOcM997OEH7qDleXgp/uMpvRdxR/t3CJCG+n0i+bU/oYMKA==}
+    deprecated: This package is no longer maintained and will not receive updates. Published versions remain available.
+
+  '@ledgerhq/errors@6.37.0':
+    resolution: {integrity: sha512-T5yiKI5UX7ugeocdTF3TUsCIN2BH41Bio4ZeN410YFjFOf3es08n/5JyMzzKwzRgP0blG3HfBf7s7vJKqCSAeg==}
+    deprecated: This package is no longer maintained and will not receive updates. Published versions remain available.
 
   '@ledgerhq/evm-tools@1.12.9':
     resolution: {integrity: sha512-JQ/xgkgGdB4BrSRa54TPJdM7Lth+xejs9rmidp8fwg3eDgenJHWgtstaVIy8akYqyP3PNLBLOkrtv57ozVjY0w==}
@@ -2803,8 +2814,17 @@ packages:
   '@ledgerhq/hw-transport-webhid@6.27.1':
     resolution: {integrity: sha512-u74rBYlibpbyGblSn74fRs2pMM19gEAkYhfVibq0RE1GNFjxDMFC1n7Sb+93Jqmz8flyfB4UFJsxs8/l1tm2Kw==}
 
+  '@ledgerhq/hw-transport-webhid@6.36.0':
+    resolution: {integrity: sha512-1mKWm3LyGOgmaYlAiqbmaGoupOZHbj2Kow5sXLxKZzQa4kFvQuUdinYOWhs7T8hqJyAkz9WlHYyKM7aIs8kjNg==}
+
   '@ledgerhq/hw-transport@6.27.1':
     resolution: {integrity: sha512-hnE4/Fq1YzQI4PA1W0H8tCkI99R3UWDb3pJeZd6/Xs4Qw/q1uiQO+vNLC6KIPPhK0IajUfuI/P2jk0qWcMsuAQ==}
+
+  '@ledgerhq/hw-transport@6.35.4':
+    resolution: {integrity: sha512-FMVxiniQp0pgSIEBX9CjXYBuIAH9BTm3OcrN+/2LqkB8QBeFZdiwmO4BeN9nc2aWspe9z6kxN3SuUyouedNokA==}
+
+  '@ledgerhq/hw-transport@6.35.5':
+    resolution: {integrity: sha512-P4+wtLewLWgxPtIb90h5kjpzXVlC6f4IBQBmvowVFkInvZt34ffXkX7wa5KfMzu4l3cqCcpNSqtPSCMp+0vuqg==}
 
   '@ledgerhq/live-env@2.38.0':
     resolution: {integrity: sha512-8HrkOtXDmEc8YIkpjyulbEKoNO/u/XY7eSkibIPUJplIP6lD6RkX/IQfhTG9A+5QWezaYVSss7/6SrOHkgc94g==}
@@ -6770,6 +6790,11 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  semver@7.7.3:
+    resolution: {integrity: sha512-SdsKMrI9TdgjdweUSR9MweHA4EJ8YxHn8DFaDisvhVlUOe4BF1tLD7GAj0lIqWVl+dPb/rExr0Btby5loQm20Q==}
+    engines: {node: '>=10'}
+    hasBin: true
+
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
     engines: {node: '>=10'}
@@ -9530,10 +9555,21 @@ snapshots:
 
   '@ledgerhq/devices@6.27.1':
     dependencies:
-      '@ledgerhq/errors': 6.18.0
-      '@ledgerhq/logs': 6.12.0
+      '@ledgerhq/errors': 6.36.0
+      '@ledgerhq/logs': 6.17.0
       rxjs: 6.6.7
-      semver: 7.6.3
+      semver: 7.8.5
+
+  '@ledgerhq/devices@8.15.1':
+    dependencies:
+      '@ledgerhq/errors': 6.36.0
+      '@ledgerhq/logs': 6.17.0
+      rxjs: 7.8.2
+      semver: 7.7.3
+
+  '@ledgerhq/devices@8.16.0':
+    dependencies:
+      semver: 7.7.3
 
   '@ledgerhq/domain-service@1.8.6(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
@@ -9552,6 +9588,8 @@ snapshots:
   '@ledgerhq/errors@6.18.0': {}
 
   '@ledgerhq/errors@6.36.0': {}
+
+  '@ledgerhq/errors@6.37.0': {}
 
   '@ledgerhq/evm-tools@1.12.9(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
@@ -9572,7 +9610,7 @@ snapshots:
       '@ledgerhq/domain-service': 1.8.6(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       '@ledgerhq/errors': 6.18.0
       '@ledgerhq/evm-tools': 1.12.9(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
-      '@ledgerhq/hw-transport': 6.27.1
+      '@ledgerhq/hw-transport': 6.35.5
       '@ledgerhq/hw-transport-mocker': 6.34.4
       '@ledgerhq/logs': 6.12.0
       '@ledgerhq/types-live': 6.111.0(react@19.0.0)
@@ -9592,7 +9630,7 @@ snapshots:
       '@ledgerhq/domain-service': 1.8.6(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       '@ledgerhq/errors': 6.18.0
       '@ledgerhq/evm-tools': 1.12.9(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
-      '@ledgerhq/hw-transport': 6.27.1
+      '@ledgerhq/hw-transport': 6.35.5
       '@ledgerhq/hw-transport-mocker': 6.34.4
       '@ledgerhq/logs': 6.12.0
       '@ledgerhq/types-live': 6.111.0(react@18.3.1)
@@ -9606,25 +9644,46 @@ snapshots:
 
   '@ledgerhq/hw-app-trx@6.29.2':
     dependencies:
-      '@ledgerhq/hw-transport': 6.27.1
+      '@ledgerhq/hw-transport': 6.35.5
 
   '@ledgerhq/hw-transport-mocker@6.34.4':
     dependencies:
-      '@ledgerhq/hw-transport': 6.27.1
+      '@ledgerhq/hw-transport': 6.35.4
       '@ledgerhq/logs': 6.17.0
       rxjs: 7.8.2
 
   '@ledgerhq/hw-transport-webhid@6.27.1':
     dependencies:
       '@ledgerhq/devices': 6.27.1
-      '@ledgerhq/errors': 6.18.0
-      '@ledgerhq/hw-transport': 6.27.1
-      '@ledgerhq/logs': 6.12.0
+      '@ledgerhq/errors': 6.36.0
+      '@ledgerhq/hw-transport': 6.35.5
+      '@ledgerhq/logs': 6.17.0
+
+  '@ledgerhq/hw-transport-webhid@6.36.0':
+    dependencies:
+      '@ledgerhq/devices': 8.16.0
+      '@ledgerhq/errors': 6.37.0
+      '@ledgerhq/hw-transport': 6.35.5
+      '@ledgerhq/logs': 6.17.0
 
   '@ledgerhq/hw-transport@6.27.1':
     dependencies:
       '@ledgerhq/devices': 6.27.1
-      '@ledgerhq/errors': 6.18.0
+      '@ledgerhq/errors': 6.36.0
+      events: 3.3.0
+
+  '@ledgerhq/hw-transport@6.35.4':
+    dependencies:
+      '@ledgerhq/devices': 8.15.1
+      '@ledgerhq/errors': 6.36.0
+      '@ledgerhq/logs': 6.17.0
+      events: 3.3.0
+
+  '@ledgerhq/hw-transport@6.35.5':
+    dependencies:
+      '@ledgerhq/devices': 8.16.0
+      '@ledgerhq/errors': 6.37.0
+      '@ledgerhq/logs': 6.17.0
       events: 3.3.0
 
   '@ledgerhq/live-env@2.38.0':
@@ -15514,6 +15573,8 @@ snapshots:
   semver@7.7.1: {}
 
   semver@7.7.2: {}
+
+  semver@7.7.3: {}
 
   semver@7.8.5: {}
 

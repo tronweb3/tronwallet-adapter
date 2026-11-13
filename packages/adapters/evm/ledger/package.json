@@ -52,8 +52,8 @@
         "@ethereumjs/util": "9.1.0",
         "@ethersproject/hash": "5.8.0",
         "@ledgerhq/hw-app-eth": "6.35.6",
-        "@ledgerhq/hw-transport": "6.27.1",
-        "@ledgerhq/hw-transport-webhid": "6.27.1",
+        "@ledgerhq/hw-transport": "6.35.5",
+        "@ledgerhq/hw-transport-webhid": "6.36.0",
         "@tronweb3/abstract-adapter-evm": "workspace:^",
         "buffer": "6.0.3",
         "preact": "10.23.0"
@@ -61,6 +61,7 @@
     "devDependencies": {
         "@testing-library/dom": "8.20.0",
         "@types/w3c-web-hid": "1.0.6",
+        "ethers": "6.15.0",
         "shx": "0.3.4",
         "vitest": "4.1.12"
     }

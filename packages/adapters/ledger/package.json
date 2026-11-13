@@ -43,8 +43,8 @@
     },
     "dependencies": {
         "@ledgerhq/hw-app-trx": "6.29.2",
-        "@ledgerhq/hw-transport": "6.27.1",
-        "@ledgerhq/hw-transport-webhid": "6.27.1",
+        "@ledgerhq/hw-transport": "6.35.5",
+        "@ledgerhq/hw-transport-webhid": "6.36.0",
         "@tronweb3/tronwallet-abstract-adapter": "workspace:",
         "buffer": "6.0.3",
         "preact": "10.23.0",
