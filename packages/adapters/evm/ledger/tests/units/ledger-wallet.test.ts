@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ledgerService } from '@ledgerhq/hw-app-eth';
+import TransportWebHID from '@ledgerhq/hw-transport-webhid';
+import { SigningKey, TypedDataEncoder, Wallet, concat, keccak256, verifyTypedData } from 'ethers';
 import {
     createEthMock,
     createTransportMock,
@@ -155,18 +157,74 @@ describe('LedgerWallet', () => {
             expect(sig).toMatch(/^0x[a-f0-9]{130}$/);
         });
 
-        it('auto-adds an EIP712Domain entry when missing from types', async () => {
+        it('auto-adds an EIP712Domain entry with only the fields present in the domain', async () => {
             await wallet.signTypedData({
                 types: { Person: [{ name: 'name', type: 'string' }] },
                 primaryType: 'Person',
-                domain: { name: 'X' },
+                domain: { name: 'X', chainId: 1, verifyingContract: MOCK_ADDRESS },
                 message: { name: 'Alice' },
             });
             const [, passedTypedData] = ethMock.signEIP712Message.mock.calls[0];
-            expect((passedTypedData as any).types.EIP712Domain).toBeDefined();
-            expect((passedTypedData as any).types.EIP712Domain).toEqual(
-                expect.arrayContaining([{ name: 'name', type: 'string' }])
-            );
+            expect((passedTypedData as any).types.EIP712Domain).toEqual([
+                { name: 'name', type: 'string' },
+                { name: 'chainId', type: 'uint256' },
+                { name: 'verifyingContract', type: 'address' },
+            ]);
+        });
+
+        describe('signatures recover to the signer', () => {
+            // A device stand-in that signs exactly what it is given, as the Ledger Ethereum app does.
+            const signer = new Wallet('0x' + '11'.repeat(32));
+            const key = new SigningKey(signer.privateKey);
+            const toLedgerSig = (digest: string) => {
+                const sig = key.sign(digest);
+                return { v: sig.v, r: sig.r.slice(2), s: sig.s.slice(2) };
+            };
+            const mailTypes = {
+                Person: [
+                    { name: 'name', type: 'string' },
+                    { name: 'wallet', type: 'address' },
+                ],
+            };
+            const domain = { name: 'Ether Mail', version: '1', chainId: 1, verifyingContract: MOCK_ADDRESS };
+            const message = { name: 'Bob', wallet: MOCK_ADDRESS };
+
+            beforeEach(() => {
+                ethMock.signEIP712Message.mockImplementation(async (_path: string, typedData: any) => {
+                    const domainHash = TypedDataEncoder.hashStruct(
+                        'EIP712Domain',
+                        { EIP712Domain: typedData.types.EIP712Domain },
+                        typedData.domain
+                    );
+                    const structTypes = { ...typedData.types };
+                    delete structTypes.EIP712Domain;
+                    const structHash = TypedDataEncoder.hashStruct(
+                        typedData.primaryType,
+                        structTypes,
+                        typedData.message
+                    );
+                    return toLedgerSig(keccak256(concat(['0x1901', domainHash, structHash])));
+                });
+                ethMock.signEIP712HashedMessage.mockImplementation(
+                    async (_path: string, domainSeparator: string, hashStruct: string) =>
+                        toLedgerSig(keccak256(concat(['0x1901', '0x' + domainSeparator, '0x' + hashStruct])))
+                );
+            });
+
+            it('when the caller leaves out EIP712Domain and the domain has no salt', async () => {
+                const sig = await wallet.signTypedData({ types: mailTypes, primaryType: 'Person', domain, message });
+                expect(verifyTypedData(domain, mailTypes, message, sig)).toBe(signer.address);
+            });
+
+            it('on the blind-signing fallback, matching the full EIP-712 path', async () => {
+                const err: any = new Error('INS_NOT_SUPPORTED');
+                err.statusCode = 0x6d00;
+                ethMock.signEIP712Message.mockRejectedValueOnce(err);
+
+                const sig = await wallet.signTypedData({ types: mailTypes, primaryType: 'Person', domain, message });
+                expect(ethMock.signEIP712HashedMessage).toHaveBeenCalledTimes(1);
+                expect(verifyTypedData(domain, mailTypes, message, sig)).toBe(signer.address);
+            });
         });
 
         it('preserves user-supplied EIP712Domain entries', async () => {
@@ -236,6 +294,72 @@ describe('LedgerWallet', () => {
             });
             await customWallet.getAddress(5);
             expect(ethMock.getAddress).toHaveBeenCalledWith('m/custom/5', false);
+        });
+    });
+
+    describe('device queue', () => {
+        it('does not hang later signing when opening the device fails during getAccounts', async () => {
+            vi.mocked(TransportWebHID.create).mockRejectedValueOnce(new Error('WebHID permission denied'));
+            await expect(wallet.getAccounts(0, 2)).rejects.toThrow('WebHID permission denied');
+
+            await expect(wallet.signPersonalMessage('after')).resolves.toBe(`0x${MOCK_R}${MOCK_S}1b`);
+            await expect(wallet.getAccounts(0, 1)).resolves.toHaveLength(1);
+        });
+
+        it('runs overlapping operations one at a time on their own transport', async () => {
+            vi.mocked(TransportWebHID.create).mockClear();
+            let active = 0;
+            let maxActive = 0;
+            const track = async <T>(result: T) => {
+                active++;
+                maxActive = Math.max(maxActive, active);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                active--;
+                return result;
+            };
+            ethMock.signPersonalMessage.mockImplementation(() => track({ v: 27, r: MOCK_R, s: MOCK_S }));
+            ethMock.getAddress.mockImplementation(() =>
+                track({ publicKey: MOCK_PUBLIC_KEY, address: MOCK_ADDRESS, chainCode: undefined, _path: '' })
+            );
+
+            await Promise.all([wallet.signPersonalMessage('a'), wallet.getAddress(1), wallet.signPersonalMessage('b')]);
+
+            expect(maxActive).toBe(1);
+            expect(TransportWebHID.create).toHaveBeenCalledTimes(3);
+            expect(transportMock.close).toHaveBeenCalledTimes(3);
+        });
+
+        it('rejects requests queued before disconnect or reconnect instead of signing with another account', async () => {
+            let releaseFirst: (value: { v: number; r: string; s: string }) => void = () => undefined;
+            ethMock.signPersonalMessage.mockImplementationOnce(
+                () => new Promise((resolve) => (releaseFirst = resolve))
+            );
+
+            await wallet.connect({ account: { index: 2, address: MOCK_ADDRESS } });
+            const first = wallet.signPersonalMessage('first');
+            const queued = wallet.signPersonalMessage('queued');
+            await vi.waitFor(() => expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(1));
+
+            await wallet.connect({ account: { index: 5, address: MOCK_ADDRESS } });
+            releaseFirst({ v: 27, r: MOCK_R, s: MOCK_S });
+
+            await expect(first).resolves.toBe(`0x${MOCK_R}${MOCK_S}1b`);
+            await expect(queued).rejects.toThrow('disconnected or reconnected');
+            expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(1);
+            expect(ethMock.signPersonalMessage).toHaveBeenLastCalledWith(
+                `44'/60'/2'/0/0`,
+                Buffer.from('first').toString('hex')
+            );
+
+            await wallet.signPersonalMessage('new');
+            expect(ethMock.signPersonalMessage).toHaveBeenLastCalledWith(
+                `44'/60'/5'/0/0`,
+                Buffer.from('new').toString('hex')
+            );
+
+            const afterDisconnect = wallet.signPersonalMessage('x');
+            wallet.disconnect();
+            await expect(afterDisconnect).rejects.toThrow('disconnected or reconnected');
         });
     });
 });

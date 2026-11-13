@@ -14,14 +14,19 @@ export interface BaseAdapterConfig {
 
 import { openConnectingModal, openSelectAccountModal, openVerifyAddressModal } from './Modal/openModal.js';
 
-async function wait(timeout: number) {
-    return new Promise((resolve) => {
-        setTimeout(resolve, timeout);
-    });
-}
 function isFunction(fn: unknown) {
     return typeof fn === 'function';
 }
+
+// EIP712Domain members in canonical order. Only the ones present in the domain are encoded,
+// as ethers, viem and MetaMask do; listing an absent member changes the domain hash.
+const EIP712_DOMAIN_FIELDS = [
+    { name: 'name', type: 'string' },
+    { name: 'version', type: 'string' },
+    { name: 'chainId', type: 'uint256' },
+    { name: 'verifyingContract', type: 'address' },
+    { name: 'salt', type: 'bytes32' },
+] as const;
 
 // 0x6d00 = INS_NOT_SUPPORTED: the device/app can't handle full EIP-712 signing.
 function isEIP712NotSupported(error: any): boolean {
@@ -108,7 +113,9 @@ export class LedgerWallet {
     private accounts: Account[];
     private app: Eth | null = null;
     private transport: Transport | null = null;
-    private fetchState: 'Initial' | 'Fetching' | 'Finished' = 'Initial';
+    private queue: Promise<unknown> = Promise.resolve();
+    // Bumped on every connect and disconnect, so queued signing can tell the account changed.
+    private session = 0;
     private selectedIndex = 0;
     private config: LedgerWalletConfig;
 
@@ -136,6 +143,7 @@ export class LedgerWallet {
     }
 
     async connect(options?: { account: Omit<Account, 'path'> }) {
+        this.session++;
         if (options?.account && typeof options.account === 'object') {
             const account = options.account;
             this.selectedIndex = +account.index;
@@ -163,21 +171,12 @@ export class LedgerWallet {
             } else {
                 closeConnectingModal = openConnectingModal();
             }
-            await this.makeApp();
-
-            const firstAccount = await this.getAccount(0);
-            this.accounts[0] = firstAccount;
-
-            await this.cleanUp();
-            if (accountNumber > 1) {
-                await this.getAccounts(1, accountNumber);
-            }
+            const accounts = await this.getAccounts(0, accountNumber);
             // Close the "connecting" modal before opening the account picker so the
             // two modals never overlap. Null it out so the finally-block fallback
             // (which only fires on the error path) does not close it a second time.
             closeConnectingModal?.();
             closeConnectingModal = null;
-            const accounts = this.accounts.slice(0, accountNumber);
             const selectedAccount = await selectAccount!({
                 accounts,
                 ledgerUtils,
@@ -186,65 +185,49 @@ export class LedgerWallet {
             this.selectedIndex = selectedAccount.index;
             this._address = selectedAccount.address;
         } finally {
-            // On the error path (makeApp/getAccount/getAccounts threw before the
-            // success close above) the connecting modal is still open — close it here
-            // so it does not linger on screen.
+            // On the error path (getAccounts threw before the success close above)
+            // the connecting modal is still open — close it here so it does not
+            // linger on screen. The transport is owned by the queued operations,
+            // each of which cleans up in its own finally block.
             closeConnectingModal?.();
-            await this.cleanUp();
         }
     }
 
     disconnect() {
+        this.session++;
         this.selectedIndex = 0;
         this._address = '';
     }
 
     async signPersonalMessage(message: string): Promise<string> {
-        await this.waitForIdle();
-        try {
-            const index = this.selectedIndex;
-            await this.makeApp();
-            const path = this.getPathForIndex(index);
+        return this._withApp(async (app, path) => {
             const hex = Buffer.from(message).toString('hex');
-            const sig = await this.app!.signPersonalMessage(path, hex);
+            const sig = await app.signPersonalMessage(path, hex);
             // Convert signature components to hex string format
             // Format: 0x + r + s + v
             const v = typeof sig.v === 'string' ? sig.v : sig.v.toString(16);
             return '0x' + sig.r + sig.s + (v.startsWith('0x') ? v.slice(2) : v);
-        } finally {
-            await this.cleanUp();
-        }
+        });
     }
 
     async signTransaction(transactionData: string): Promise<{ v: number; r: string; s: string }> {
-        await this.waitForIdle();
-        try {
-            const index = this.selectedIndex;
-            const path = this.getPathForIndex(index);
-            await this.makeApp();
+        return this._withApp(async (app, path) => {
             // Resolve the transaction so the device can display its details
             // (recipient, amount, known contracts/tokens) instead of falling
             // back to blind signing. hw-app-eth deprecated the 2-arg call and
             // will eventually require this `resolution` parameter.
             // resolveTransaction may hit Ledger's metadata service; if that
             // fails we fall back to blind signing rather than blocking the user.
-            let resolution = undefined;
-            try {
-                resolution = await ledgerService.resolveTransaction(transactionData, {}, {});
-            } catch {
-                resolution = null;
-            }
+            const resolution = await ledgerService.resolveTransaction(transactionData, {}, {}).catch(() => null);
             // For EVM, we sign the raw transaction data (RLP encoded)
-            const sig = await this.app!.signTransaction(path, transactionData, resolution);
+            const sig = await app.signTransaction(path, transactionData, resolution);
             // Ledger returns v as string, convert to number
             return {
                 v: typeof sig.v === 'string' ? parseInt(sig.v, 16) : sig.v,
                 r: sig.r,
                 s: sig.s,
             };
-        } finally {
-            await this.cleanUp();
-        }
+        });
     }
 
     async signTypedData(typedData: {
@@ -261,27 +244,16 @@ export class LedgerWallet {
         primaryType: string;
         message: Record<string, any>;
     }): Promise<string> {
-        await this.waitForIdle();
-        try {
-            const index = this.selectedIndex;
-            await this.makeApp();
-            const path = this.getPathForIndex(index);
-
+        return this._withApp(async (app, path) => {
+            const domain: Record<string, unknown> = typedData.domain || {};
             // Ensure types includes EIP712Domain definition if not present
             const types: Record<string, Array<{ name: string; type: string }>> = { ...typedData.types };
             if (!types.EIP712Domain) {
-                types.EIP712Domain = [
-                    { name: 'name', type: 'string' },
-                    { name: 'version', type: 'string' },
-                    { name: 'chainId', type: 'uint256' },
-                    { name: 'verifyingContract', type: 'address' },
-                    { name: 'salt', type: 'bytes32' },
-                ];
+                types.EIP712Domain = EIP712_DOMAIN_FIELDS.filter(({ name }) => domain[name] != null);
             }
 
-            // Normalize typedData with domain defaults
             const normalizedTypedData = {
-                domain: typedData.domain || {},
+                domain,
                 types,
                 primaryType: typedData.primaryType,
                 message: typedData.message,
@@ -290,7 +262,7 @@ export class LedgerWallet {
             let sig: { v: number | string; r: string; s: string };
             try {
                 // Full EIP-712 signing: the device displays the message fields.
-                sig = await this.app!.signEIP712Message(path, normalizedTypedData);
+                sig = await app.signEIP712Message(path, normalizedTypedData);
             } catch (e: any) {
                 // Older devices/apps (e.g. Nano S) don't support full EIP-712 and
                 // return INS_NOT_SUPPORTED (0x6d00). Ledger's documented fallback
@@ -305,15 +277,31 @@ export class LedgerWallet {
                 const domainSeparator = _TypedDataEncoder.hashDomain(normalizedTypedData.domain);
                 const hashStruct = _TypedDataEncoder.hashStruct(typedData.primaryType, structTypes, typedData.message);
                 // hw-app-eth expects the hashes as hex WITHOUT the 0x prefix.
-                sig = await this.app!.signEIP712HashedMessage(path, domainSeparator.slice(2), hashStruct.slice(2));
+                sig = await app.signEIP712HashedMessage(path, domainSeparator.slice(2), hashStruct.slice(2));
             }
             // Convert signature components to hex string format
             // Format: 0x + r + s + v
             const v = typeof sig.v === 'string' ? sig.v : sig.v.toString(16);
             return '0x' + sig.r + sig.s + (v.startsWith('0x') ? v.slice(2) : v);
-        } finally {
-            await this.cleanUp();
-        }
+        });
+    }
+
+    private async _withApp<T>(action: (app: Eth, path: string) => Promise<T>): Promise<T> {
+        // Fix the account when the request is made, not when it reaches the front of the queue.
+        const path = this.getPathForIndex(this.selectedIndex);
+        const session = this.session;
+        return this.enqueue(async () => {
+            if (session !== this.session) {
+                throw new Error('[Ledger]: The wallet was disconnected or reconnected before the request ran.');
+            }
+            try {
+                await this.makeApp();
+                // this.app is guaranteed to be non-null here by makeApp
+                return await action(this.app!, path);
+            } finally {
+                await this.cleanUp();
+            }
+        });
     }
 
     getAccounts = async (from: number, to: number): Promise<Account[]> => {
@@ -323,38 +311,34 @@ export class LedgerWallet {
         if (from >= to) {
             throw new Error('getAccount parameter error: from cannot be bigger than to.');
         }
-        if (this.fetchState === 'Fetching') {
-            await wait(500);
-            return this.getAccounts(from, to);
-        }
-        this.fetchState = 'Fetching';
-
-        // ledger can not get address concurrently.
-        await this.makeApp();
-        try {
-            const obj: Record<string, Account> = {};
-            for (let i = from; i < to; i++) {
-                const account = await this.getAccount(i);
-                obj[account.index] = account;
+        return this.enqueue(async () => {
+            try {
+                await this.makeApp();
+                const obj: Record<string, Account> = {};
+                for (let i = from; i < to; i++) {
+                    const account = await this.getAccount(i);
+                    obj[account.index] = account;
+                }
+                Object.keys(obj).forEach((key) => {
+                    this.accounts[+key] = obj[key];
+                });
+                return this.accounts.slice(from, to);
+            } finally {
+                await this.cleanUp();
             }
-            Object.keys(obj).forEach((key) => {
-                this.accounts[+key] = obj[key];
-            });
-            return this.accounts.slice(from, to);
-        } finally {
-            this.fetchState = 'Initial';
-            await this.cleanUp();
-        }
+        });
     };
 
     public getAddress = async (index: number, display = false): Promise<{ publicKey: string; address: string }> => {
-        try {
+        return this.enqueue(async () => {
             const path = this.getPathForIndex(index);
-            await this.makeApp();
-            return await this.app!.getAddress(path, display);
-        } finally {
-            await this.cleanUp();
-        }
+            try {
+                await this.makeApp();
+                return await this.app!.getAddress(path, display);
+            } finally {
+                await this.cleanUp();
+            }
+        });
     };
 
     private async getAccount(index: number) {
@@ -367,12 +351,17 @@ export class LedgerWallet {
         };
     }
 
-    private async waitForIdle() {
-        if (this.fetchState === 'Fetching') {
-            await wait(300);
-            await this.waitForIdle();
-        }
+    /**
+     * Queue a device operation. Waiting is done by chaining onto the previous
+     * operation instead of polling, so a caller can never wait forever on a
+     * state flag that was never reset.
+     */
+    private enqueue<T>(action: () => Promise<T>): Promise<T> {
+        const result = this.queue.then(action);
+        this.queue = result.catch(() => undefined);
+        return result;
     }
+
     private getPathForIndex(index: number) {
         return this.config.getDerivationPath ? this.config.getDerivationPath(index) : `44'/60'/${index}'/0/0`;
     }
@@ -385,8 +374,15 @@ export class LedgerWallet {
     }
 
     private async cleanUp() {
-        this.app = null as unknown as Eth;
-        await this.transport?.close();
-        this.transport = null as unknown as Transport;
+        const transport = this.transport;
+        this.app = null;
+        this.transport = null;
+        try {
+            await transport?.close();
+        } catch {
+            // The transport may already be gone (device unplugged, permission
+            // revoked). References are dropped above, so the next operation
+            // creates a fresh transport either way.
+        }
     }
 }

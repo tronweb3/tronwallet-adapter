@@ -91,6 +91,8 @@ export class LedgerWallet {
      * failure can never leave the chain blocked.
      */
     private queue: Promise<unknown> = Promise.resolve();
+    // Bumped on every connect and disconnect, so queued signing can tell the account changed.
+    private session = 0;
     private selectedIndex = 0;
     private config: LedgerWalletConfig;
 
@@ -118,6 +120,7 @@ export class LedgerWallet {
     }
 
     async connect(options?: { account: Omit<Account, 'path'> }) {
+        this.session++;
         if (options?.account && typeof options.account === 'object') {
             const account = options.account;
             this.selectedIndex = +account.index;
@@ -167,6 +170,7 @@ export class LedgerWallet {
         }
     }
     disconnect() {
+        this.session++;
         this.selectedIndex = 0;
         this._address = '';
     }
@@ -188,9 +192,13 @@ export class LedgerWallet {
     }
 
     private async _withApp<T>(action: (app: Trx, path: string) => Promise<T>): Promise<T> {
+        // Fix the account when the request is made, not when it reaches the front of the queue.
+        const path = this.getPathForIndex(this.selectedIndex);
+        const session = this.session;
         return this.enqueue(async () => {
-            const index = this.selectedIndex;
-            const path = this.getPathForIndex(index);
+            if (session !== this.session) {
+                throw new Error('[Ledger]: The wallet was disconnected or reconnected before the request ran.');
+            }
             try {
                 await this.makeApp();
                 // this.app is guaranteed to be non-null here by makeApp

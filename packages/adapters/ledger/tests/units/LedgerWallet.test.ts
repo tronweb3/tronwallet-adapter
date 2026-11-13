@@ -346,3 +346,35 @@ describe('signTransaction() should work fine', () => {
         await expect(wallet.signTransaction({} as any)).rejects.toThrow(Error);
     });
 });
+
+describe('queued signing across a reconnect', () => {
+    test('rejects requests queued before disconnect or reconnect instead of signing with another account', async () => {
+        let releaseFirst: (value: string) => void = () => undefined;
+        const _signMessage = vi
+            .fn()
+            .mockImplementationOnce(() => new Promise((resolve) => (releaseFirst = resolve)))
+            .mockResolvedValue('later');
+        addPropertyToTrx('_signPersonalMessage', _signMessage);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const first = wallet.signPersonalMessage('first');
+        const queued = wallet.signPersonalMessage('queued');
+        await waitFor(() => expect(_signMessage).toHaveBeenCalledTimes(1));
+
+        await wallet.connect({ account: { index: 5, address: 'address5' } });
+        releaseFirst('first-sig');
+
+        await expect(first).resolves.toEqual('first-sig');
+        await expect(queued).rejects.toThrow('disconnected or reconnected');
+        expect(_signMessage).toHaveBeenCalledTimes(1);
+        expect(_signMessage).toHaveBeenLastCalledWith(`44'/195'/2'/0/0`, Buffer.from('first').toString('hex'));
+
+        await expect(wallet.signPersonalMessage('new')).resolves.toEqual('later');
+        expect(_signMessage).toHaveBeenLastCalledWith(`44'/195'/5'/0/0`, Buffer.from('new').toString('hex'));
+
+        const afterDisconnect = wallet.signPersonalMessage('x');
+        wallet.disconnect();
+        await expect(afterDisconnect).rejects.toThrow('disconnected or reconnected');
+    });
+});
