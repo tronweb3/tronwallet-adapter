@@ -88,7 +88,6 @@ tronwallet-adapter
 │   └── vue
 │       ├── vue-hooks         # State management for Vue
 │       └── vue-ui            # Pre-built Vue components
-├── demos                     # Example applications (Next.js, Vite, CDN)
 └── docs                      # Detailed manual and API docs
 ```
 
@@ -114,10 +113,9 @@ pnpm install
 
 # 3. Build all packages
 pnpm build
-
-# 4. Start the development demo
-pnpm example  # Runs our pre-built React/Vite example
 ```
+
+The demo applications live in a separate `tronwallet-adapter-demos` repo, cloned beside this one; they run against the packages built here. See that repo's README to start them.
 
 ### Commands
 
