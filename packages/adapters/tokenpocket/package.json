@@ -1,6 +1,6 @@
 {
     "name": "@tronweb3/tronwallet-adapter-tokenpocket",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "description": "Wallet adapter for TokenPocket Extension and App wallet.",
     "keywords": [
         "TRON",
