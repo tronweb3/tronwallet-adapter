@@ -151,16 +151,8 @@ export class LedgerAdapter extends Adapter {
     ): Promise<SignedTransaction> {
         const { fallbackToHashSign = true } = options;
         return this._checkAndSign(
-            async () => {
-                try {
-                    return await this._wallet.signTransaction(transaction);
-                } catch (e: any) {
-                    if (fallbackToHashSign && /Too many bytes to encode/.test(e?.message)) {
-                        return await this._wallet.signTransactionHash(transaction);
-                    }
-                    throw e;
-                }
-            },
+            // The wallet falls back to hash signing itself, so both attempts use the same account.
+            () => this._wallet.signTransaction(transaction, { fallbackToHashSign }),
             WalletSignTransactionError,
             () => {
                 if (!txCheck(transaction)) {

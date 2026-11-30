@@ -179,10 +179,27 @@ export class LedgerWallet {
             return app.signPersonalMessage(path, hex);
         });
     }
-    async signTransaction(transaction: Transaction | SignedTransaction): Promise<SignedTransaction> {
-        const signedResponse = await this._withApp((app, path) =>
-            app.signTransaction(path, transaction.raw_data_hex, [])
-        );
+    /**
+     * Sign a transaction.
+     * @param options.fallbackToHashSign - Sign the transaction hash when the transaction is too large
+     * for the device. The fallback runs in the same queued operation, with the same account and
+     * session, as the first attempt, so a reconnect in between cannot make it sign with another account.
+     */
+    async signTransaction(
+        transaction: Transaction | SignedTransaction,
+        options: { fallbackToHashSign?: boolean } = {}
+    ): Promise<SignedTransaction> {
+        const signedResponse = await this._withApp(async (app, path, assertSession) => {
+            try {
+                return await app.signTransaction(path, transaction.raw_data_hex, []);
+            } catch (e: any) {
+                if (options.fallbackToHashSign && /Too many bytes to encode/.test(e?.message)) {
+                    assertSession();
+                    return await app.signTransactionHash(path, transaction.txID);
+                }
+                throw e;
+            }
+        });
         return this._mergeSignature(transaction, signedResponse);
     }
     async signTransactionHash(transaction: Transaction | SignedTransaction): Promise<SignedTransaction> {
@@ -190,18 +207,22 @@ export class LedgerWallet {
         return this._mergeSignature(transaction, signedResponse);
     }
 
-    private async _withApp<T>(action: (app: Trx, path: string) => Promise<T>): Promise<T> {
+    private async _withApp<T>(action: (app: Trx, path: string, assertSession: () => void) => Promise<T>): Promise<T> {
         // Fix the account when the request is made, not when it reaches the front of the queue.
         const path = this.getPathForIndex(this.selectedIndex);
         const session = this.session;
-        return this.enqueue(async () => {
+        // Throws if the wallet was disconnected or reconnected since the request was made.
+        const assertSession = () => {
             if (session !== this.session) {
                 throw new Error('[Ledger]: The wallet was disconnected or reconnected before the request ran.');
             }
+        };
+        return this.enqueue(async () => {
+            assertSession();
             try {
                 await this.makeApp();
                 // this.app is guaranteed to be non-null here by makeApp
-                return await action(this.app!, path);
+                return await action(this.app!, path, assertSession);
             } finally {
                 await this.cleanUp();
             }

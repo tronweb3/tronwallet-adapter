@@ -17,6 +17,9 @@ vi.mock('@ledgerhq/hw-app-trx', () => {
         signTransaction(...args: any[]) {
             return (Trx as any)._signTransaction(...args);
         }
+        signTransactionHash(...args: any[]) {
+            return (Trx as any)._signTransactionHash(...args);
+        }
     }
     return { default: Trx };
 });
@@ -376,5 +379,59 @@ describe('queued signing across a reconnect', () => {
         const afterDisconnect = wallet.signPersonalMessage('x');
         wallet.disconnect();
         await expect(afterDisconnect).rejects.toThrow('disconnected or reconnected');
+    });
+});
+
+describe('signTransaction() hash fallback', () => {
+    const tooManyBytes = () => Promise.reject(new Error('Too many bytes to encode.'));
+
+    test('signs the hash with the same account when the transaction is too large', async () => {
+        const _signTransactionHash = vi.fn().mockResolvedValue('aa');
+        addPropertyToTrx('_signTransaction', tooManyBytes);
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+        const close = vi.fn();
+        addPropertyToTransport('_close', close);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const transaction = await createTestTransaction();
+        const res = await wallet.signTransaction(transaction, { fallbackToHashSign: true });
+
+        expect(res.signature).toEqual(['aa']);
+        expect(_signTransactionHash).toHaveBeenCalledTimes(1);
+        expect(_signTransactionHash).toHaveBeenCalledWith(`44'/195'/2'/0/0`, transaction.txID);
+        // Both attempts share one device session.
+        expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not fall back unless asked to', async () => {
+        const _signTransactionHash = vi.fn();
+        addPropertyToTrx('_signTransaction', tooManyBytes);
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        await expect(wallet.signTransaction(await createTestTransaction())).rejects.toThrow('Too many bytes');
+        expect(_signTransactionHash).not.toHaveBeenCalled();
+    });
+
+    test('rejects instead of falling back with another account after a reconnect', async () => {
+        let failFirst: (e: Error) => void = () => undefined;
+        const _signTransaction = vi.fn(() => new Promise((_, reject) => (failFirst = reject)));
+        addPropertyToTrx('_signTransaction', _signTransaction);
+        const _signTransactionHash = vi.fn().mockResolvedValue('aa');
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const transaction = await createTestTransaction();
+        const signing = wallet.signTransaction(transaction, { fallbackToHashSign: true });
+        await waitFor(() => expect(_signTransaction).toHaveBeenCalledTimes(1));
+
+        await wallet.connect({ account: { index: 5, address: 'address5' } });
+        failFirst(new Error('Too many bytes to encode.'));
+
+        await expect(signing).rejects.toThrow('disconnected or reconnected');
+        expect(_signTransactionHash).not.toHaveBeenCalled();
     });
 });
