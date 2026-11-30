@@ -84,6 +84,26 @@ const CHAIN_ID_MAP: Record<string, string> = {
     CT_195: '0x2b6653dc',
 };
 
+const NETWORK_NAME_CHAIN_ID: Record<string, string> = {
+    Mainnet: '0x2b6653dc',
+    Shasta: '0x94a9059e',
+    Nile: '0xcd8690dc',
+};
+
+/**
+ * Converts `walletConnectConfig.network` to a lowercase hex chain ID. WalletConnect accepts a network
+ * name (`Nile`) or a chain ID as hex (`0xcd8690dc`), `tron:` hex (`tron:0xcd8690dc`) or decimal (`3448148188`).
+ * @returns The hex chain ID, or `''` when the value is missing or not a chain ID.
+ */
+function configChainIdToHex(network: string | undefined): string {
+    if (!network) return '';
+    if (NETWORK_NAME_CHAIN_ID[network]) return NETWORK_NAME_CHAIN_ID[network];
+    const id = network.startsWith('tron:') ? network.slice('tron:'.length) : network;
+    if (/^0x[0-9a-f]+$/i.test(id)) return id.toLowerCase();
+    if (/^\d+$/.test(id)) return '0x' + Number(id).toString(16);
+    return '';
+}
+
 export class BinanceWalletAdapter extends AddonAdapter {
     name = BinanceWalletAdapterName;
     url = 'https://www.binance.com/en/binancewallet';
@@ -181,16 +201,11 @@ export class BinanceWalletAdapter extends AddonAdapter {
 
             // If using WalletConnect fallback, delegate to WalletConnect adapter
             if (usingWalletConnect) {
-                // WalletConnect doesn't expose network() method, return default network from config
-                const networkType = this.config.walletConnectConfig?.network as string;
-                const chainIdMap: Record<string, string> = {
-                    Mainnet: '0x2b6653dc',
-                    Shasta: '0x94a9059e',
-                    Nile: '0xcd8690dc',
-                };
+                // WalletConnect doesn't expose network() method, return the network from config
+                const chainId = configChainIdToHex(this.config.walletConnectConfig?.network);
                 return {
-                    networkType: chainIdNetworkMap[chainIdMap[networkType] || ''] || NetworkType.Unknown,
-                    chainId: chainIdMap[networkType] || '',
+                    networkType: chainIdNetworkMap[chainId] || NetworkType.Unknown,
+                    chainId,
                     fullNode: '',
                     solidityNode: '',
                     eventServer: '',

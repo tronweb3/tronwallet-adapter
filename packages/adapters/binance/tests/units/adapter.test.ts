@@ -409,6 +409,27 @@ describe('BinanceWalletAdapter', () => {
             expect(net.chainId).toBe('');
         });
 
+        it.each([
+            ['0x2b6653dc', NetworkType.Mainnet, '0x2b6653dc'],
+            ['0X94A9059E', NetworkType.Shasta, '0x94a9059e'],
+            ['tron:0xcd8690dc', NetworkType.Nile, '0xcd8690dc'],
+            ['728126428', NetworkType.Mainnet, '0x2b6653dc'],
+            ['tron:3448148188', NetworkType.Nile, '0xcd8690dc'],
+            ['0xdeadbeef', NetworkType.Unknown, '0xdeadbeef'],
+        ])('accepts the WalletConnect network %s given as a chain ID', async (network, networkType, chainId) => {
+            const adapter = makeAdapter({
+                walletConnectConfig: { network } as any,
+            });
+            (adapter as any)._readyState = WalletReadyState.Found;
+            (adapter as any)._state = AdapterState.Connected;
+            (adapter as any)._walletConnectAdapter = { address: ADDRESS } as any;
+            (adapter as any)._provider = null;
+
+            const net = await adapter.network();
+            expect(net.networkType).toBe(networkType);
+            expect(net.chainId).toBe(chainId);
+        });
+
         it('maps a known getChainId() return value through chainIdNetworkMap', async () => {
             const adapter = makeAdapter();
             (adapter as any)._readyState = WalletReadyState.Found;
