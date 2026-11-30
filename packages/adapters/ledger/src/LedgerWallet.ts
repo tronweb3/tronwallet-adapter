@@ -1,6 +1,5 @@
 import Trx from '@ledgerhq/hw-app-trx';
 import type Transport from '@ledgerhq/hw-transport';
-import TransportWebHID from '@ledgerhq/hw-transport-webhid';
 import type { BaseAdapterConfig, SignedTransaction, Transaction } from '@tronweb3/tronwallet-abstract-adapter';
 import { openConnectingModal, openSelectAccountModal, openVerifyAddressModal } from './Modal/openModal.js';
 
@@ -287,6 +286,10 @@ export class LedgerWallet {
         if (this.transport && this.app) {
             return;
         }
+        // Loaded on first use, not at import time: the transport's ESM build imports
+        // @ledgerhq/errors, whose extensionless ESM imports Node cannot resolve, so a static
+        // import breaks server-side ESM imports of this package and the aggregate package.
+        const { default: TransportWebHID } = await import('@ledgerhq/hw-transport-webhid');
         this.transport = await TransportWebHID.create();
         this.app = new Trx(this.transport);
     }

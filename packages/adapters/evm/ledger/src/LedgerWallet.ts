@@ -2,7 +2,6 @@
 import Eth, { ledgerService } from '@ledgerhq/hw-app-eth';
 import { _TypedDataEncoder } from '@ethersproject/hash';
 import type Transport from '@ledgerhq/hw-transport';
-import TransportWebHID from '@ledgerhq/hw-transport-webhid';
 
 export interface BaseAdapterConfig {
     /**
@@ -369,6 +368,10 @@ export class LedgerWallet {
         if (this.transport && this.app) {
             return;
         }
+        // Loaded on first use, not at import time: the transport's ESM build imports
+        // @ledgerhq/errors, whose extensionless ESM imports Node cannot resolve, so a static
+        // import breaks server-side ESM imports of this package and the aggregate package.
+        const { default: TransportWebHID } = await import('@ledgerhq/hw-transport-webhid');
         this.transport = await TransportWebHID.create();
         this.app = new Eth(this.transport);
     }
