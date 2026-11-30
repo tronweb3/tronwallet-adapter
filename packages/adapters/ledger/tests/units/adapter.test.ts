@@ -232,6 +232,22 @@ describe('signTransaction()', async () => {
         expect(_signTransaction).toHaveBeenCalledWith(transaction, { fallbackToHashSign: true });
     });
 
+    test('should drop the signature when the wallet is disconnected while the user confirms', async () => {
+        let confirm: () => void = () => undefined;
+        const _signTransaction = vi.fn(() => new Promise((resolve) => (confirm = () => resolve('signed transaction'))));
+        addPropertyToLedgerWallet('_signTransaction', _signTransaction);
+        const adapter = new LedgerAdapter();
+        adapter.on('error', () => undefined);
+        await adapter.connect();
+
+        const signing = adapter.signTransaction(transaction);
+        await waitFor(() => expect(_signTransaction).toHaveBeenCalledTimes(1));
+        await adapter.disconnect();
+        confirm();
+
+        await expect(signing).rejects.toBeInstanceOf(WalletDisconnectedError);
+    });
+
     test('should throw error when signTransaction throw error', async () => {
         const _signTransaction = vi.fn(() => {
             throw new Error('_signTransaction error');
