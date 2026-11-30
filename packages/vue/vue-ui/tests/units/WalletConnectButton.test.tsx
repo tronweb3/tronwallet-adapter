@@ -121,6 +121,8 @@ describe('basic usage', () => {
             const adapter = new TronLinkAdapter({ checkTimeout: 0 });
             adapter.connect = vi.fn();
             container = makeSutNoAutoConnect({ onClick, adapters: [adapter] });
+            // The saved selection is read after mount, so wait for the re-render.
+            await nextTick();
             vi.advanceTimersByTime(500);
             expect(getByTestId('wallet-connect-button').attributes('disabled')).toBeUndefined();
             getByTestId('wallet-connect-button').trigger('click');
@@ -189,6 +191,8 @@ describe('when a wallet is seleted', () => {
         });
         test('should not be disabled with autoConnect disabled', async () => {
             container = makeSutNoAutoConnect();
+            // The saved selection is read after mount, so wait for the re-render.
+            await nextTick();
             expect(getByTestId('wallet-connect-button').attributes('disabled')).toBeUndefined();
             expect(getByTestId('wallet-connect-button').text()).toEqual('Connect');
         });
