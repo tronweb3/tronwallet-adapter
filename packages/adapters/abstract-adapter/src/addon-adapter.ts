@@ -37,9 +37,11 @@ export abstract class AddonAdapter extends Adapter {
      * cleared so the next connect runs a fresh check with the new configuration.
      */
     updateSecurityOptions(securityOptions: SecurityOptions): void {
+        // An explicit `undefined` means "not given", as in the constructor; spreading it
+        // as-is would silently drop an option that was set earlier.
         const merged: SecurityOptions = {
             ...this.commonConfig.securityOptions,
-            ...securityOptions,
+            ...omitUndefined(securityOptions),
         };
         validateSecurityOptions(merged);
         this.commonConfig.securityOptions = merged;

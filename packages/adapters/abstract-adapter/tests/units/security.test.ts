@@ -84,6 +84,26 @@ describe('security.ts', () => {
             ).resolves.toEqual({ v: '', ts: 0, wallets: {} });
         });
 
+        it('should time out when the headers arrive but the body never does', async () => {
+            global.fetch = vi.fn(() =>
+                Promise.resolve({
+                    ok: true,
+                    json: () => new Promise(() => undefined),
+                } as Response)
+            ) as typeof global.fetch;
+
+            const onConfigFallback = vi.fn();
+            await expect(
+                fetchJsonWithCache({
+                    configUrls: ['https://example.com/stalled-body.json'],
+                    timeout: 100,
+                    retries: 0,
+                    onConfigFallback,
+                })
+            ).resolves.toEqual({ v: '', ts: 0, wallets: {} });
+            expect(onConfigFallback).toHaveBeenCalledTimes(1);
+        });
+
         it('should retry on failure', async () => {
             const mockData = buildConfig({ wallet1: [{ noticeType: 1, title: 'r' }] });
             let callCount = 0;

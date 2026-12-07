@@ -250,21 +250,31 @@ export async function fetchJsonWithCache(
             return cache.data;
         }
 
+        /**
+         * The timeout covers the whole read, body included. A server that sends the headers
+         * and then stalls would otherwise hang the security check, and connect() with it.
+         * Aborting the signal also cancels the body stream; the explicit race covers fetch
+         * implementations that do not honour the signal while the body is read.
+         */
         async function fetchWithTimeout(): Promise<RiskConfig> {
-            return new Promise((resolve, reject) => {
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), timeout);
-                fetch(url, { signal: controller.signal })
-                    .then((resp) => {
-                        clearTimeout(timer);
-                        if (!resp.ok) reject(new Error('Fetch failed with code: ' + resp.status));
-                        else resp.json().then((data) => resolve(normalizeRiskConfig(data)), reject);
-                    })
-                    .catch((err) => {
-                        clearTimeout(timer);
-                        reject(err);
-                    });
+            const controller = new AbortController();
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const timedOut = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    controller.abort();
+                    reject(new Error(`Fetch timed out after ${timeout}ms`));
+                }, timeout);
             });
+            const read = async () => {
+                const resp = await fetch(url, { signal: controller.signal });
+                if (!resp.ok) throw new Error('Fetch failed with code: ' + resp.status);
+                return normalizeRiskConfig(await resp.json());
+            };
+            try {
+                return await Promise.race([read(), timedOut]);
+            } finally {
+                clearTimeout(timer);
+            }
         }
 
         for (let i = 0; i <= retries; i++) {
