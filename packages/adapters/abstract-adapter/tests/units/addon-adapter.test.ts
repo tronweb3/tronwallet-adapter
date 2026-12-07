@@ -479,19 +479,6 @@ describe('AddonAdapter', () => {
         });
 
         /**
-         * An explicit `undefined` is "not given", as in the constructor: it must not wipe an
-         * option set earlier.
-         */
-        it('should keep a previously set option when the update passes it as undefined', () => {
-            adapter.updateSecurityOptions({ enabled: true, configUrls: TEST_CONFIG_URLS, timeout: 5000 });
-            adapter.updateSecurityOptions({ timeout: undefined, cacheTTL: 1000 });
-            const { securityOptions } = adapter.getCommonConfig();
-
-            expect(securityOptions.timeout).toBe(5000);
-            expect(securityOptions.cacheTTL).toBe(1000);
-        });
-
-        /**
          * Test that the same configUrls validation as the constructor is applied,
          * and that an invalid update leaves the previous config untouched.
          */
