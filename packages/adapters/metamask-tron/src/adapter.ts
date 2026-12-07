@@ -14,6 +14,8 @@ import {
     AddonAdapter,
     WalletConnectionError,
     WalletDisconnectedError,
+    WalletDisconnectionError,
+    WalletError,
     WalletNotFoundError,
     WalletReadyState,
     WalletSignMessageError,
@@ -56,10 +58,23 @@ export class MetaMaskAdapter extends AddonAdapter {
     private _readyState: WalletReadyState = WalletReadyState.NotFound;
     private _state: AdapterState = AdapterState.Disconnect;
     private _connecting = false;
+    /**
+     * The auto-restore started on page load, while it runs. A `connect()` made meanwhile
+     * waits for it and shares its result instead of starting a second connection.
+     */
+    private _restorePromise: Promise<void> | null = null;
+    /**
+     * The session revoke of the last `disconnect()`, while it runs. The SDK closes its
+     * transport when a revoke completes, dropping every listener and pending request, so a
+     * new connection must not start before it has finished.
+     */
+    private _disconnectPromise: Promise<void> | null = null;
     /** In-flight chain switch, used as the mutex for concurrent `switchChain()` calls. */
     private _switchChainPromise: Promise<void> | null = null;
     /** Target scope of the in-flight switch, so parallel callers can tell same from conflicting. */
     private _switchingToScope: Scope | undefined;
+    /** Settles the in-flight switch with an error; `disconnect()` calls it. */
+    private _abortSwitchChain: ((error: Error) => void) | undefined;
     private _address: string | null = null;
     private _scope: Scope | undefined;
     private _selectedAddressOnPageLoadPromise: Promise<string | undefined> | undefined;
@@ -101,29 +116,59 @@ export class MetaMaskAdapter extends AddonAdapter {
         this._checkWalletPromise
             .then(() => {
                 if (this._readyState === WalletReadyState.Found) {
-                    this.tryRestoringSession()
-                        .then(async () => {
-                            if (this.address) {
-                                try {
-                                    await this.checkSecurity();
-                                } catch {
-                                    this.setAddress(null);
-                                    this.setState(AdapterState.Disconnect);
-                                    return;
-                                }
-                                this.startListeners();
-                                this.setState(AdapterState.Connected);
-                                this.emit('connect', this.address);
-                            }
-                        })
-                        .catch((error) => {
-                            console.warn('Failed to auto-restore session:', error);
-                        });
+                    this.startRestore();
                 }
             })
             .catch((error) => {
                 console.warn('Failed to detect MetaMask:', error);
             });
+    }
+
+    /** Starts the page-load auto-restore and tracks it until it settles. */
+    private startRestore(): Promise<void> {
+        const restore = this.restoreOnPageLoad().finally(() => {
+            if (this._restorePromise === restore) {
+                this._restorePromise = null;
+            }
+        });
+        this._restorePromise = restore;
+        return restore;
+    }
+
+    /**
+     * Reconnects a session the wallet still holds for this site. Runs once, on page load;
+     * `connecting` is true meanwhile, and `disconnect()` is refused until it has finished.
+     */
+    private async restoreOnPageLoad(): Promise<void> {
+        try {
+            await this.tryRestoringSession();
+            if (!this.address) {
+                return;
+            }
+            try {
+                await this.checkSecurity();
+            } catch {
+                this.setAddress(null);
+                this.setState(AdapterState.Disconnect);
+                return;
+            }
+            this.startListeners();
+            this.setState(AdapterState.Connected);
+            this.emit('connect', this.address);
+        } catch (error) {
+            console.warn('Failed to auto-restore session:', error);
+        }
+    }
+
+    /**
+     * Waits for the page-load auto-restore, if one is running.
+     * @returns Whether the adapter is connected afterwards.
+     */
+    private async waitForRestore(): Promise<boolean> {
+        while (this._restorePromise) {
+            await this._restorePromise;
+        }
+        return this.connected;
     }
 
     /** Gets the current connected address. */
@@ -141,22 +186,31 @@ export class MetaMaskAdapter extends AddonAdapter {
         return this._readyState;
     }
 
-    /** Gets whether the adapter is currently connecting. */
+    /** Gets whether the adapter is currently connecting, the page-load auto-restore included. */
     get connecting() {
-        return this._connecting;
+        return this._connecting || this._restorePromise !== null;
     }
 
     /**
      * Connects to the MetaMask wallet.
+     *
+     * Raised for the whole attempt, so `disconnect()` refuses to run until it settles: a
+     * connection is not cancelled halfway. The user ends one by answering the wallet prompt.
      * @returns A promise that resolves when connected.
      */
     protected async _connect(): Promise<void> {
-        // Captured before every await, `_beforeConnect()` included, so a disconnect() raised at
-        // any point of the attempt is noticed once the wallet finally answers.
-        const generation = this._connectionGeneration;
+        this._connecting = true;
         try {
+            // A revoke still running would close the SDK transport under this attempt.
+            await this._disconnectPromise;
+            // Share the page-load auto-restore rather than running a second connection.
+            if (await this.waitForRestore()) return;
             if (!(await this._beforeConnect())) return;
-            this._connecting = true;
+            // The auto-restore starts once the wallet is found, which `_beforeConnect()` waits for.
+            if (await this.waitForRestore()) return;
+            // A passive disconnect from a wallet notification can still land while the
+            // connection is being set up; it must not be undone by this attempt.
+            const generation = this._connectionGeneration;
             try {
                 // Try restoring session
                 await this.tryRestoringSession();
@@ -165,8 +219,8 @@ export class MetaMaskAdapter extends AddonAdapter {
                     await this.createSession(Scope.MAINNET);
                 }
                 if (this._connectionGeneration !== generation) {
-                    // The caller disconnected midway. Drop anything the awaited steps managed
-                    // to set and stop short of reporting a connection.
+                    // Torn down midway. Drop anything the awaited steps managed to set and
+                    // stop short of reporting a connection.
                     this.setAddress(null);
                     this.setScope(undefined, false);
                     return;
@@ -195,11 +249,17 @@ export class MetaMaskAdapter extends AddonAdapter {
      * @returns A promise that resolves when disconnected.
      */
     async disconnect(): Promise<void> {
-        // Bumped before the state check on purpose. While connect() is waiting on the wallet
-        // the state is still Disconnect, and that attempt has to be cancelled too -- otherwise
-        // approving the prompt afterwards would connect a wallet the caller already dropped.
-        // It also invalidates callbacks that are mid-await, so they cannot restore
-        // address/scope after the teardown below.
+        // A connection or page-load restore that is still running is not cancelled: the
+        // wallet prompt it opened stays open, and the session the user approves there would
+        // outlive the cancel. The caller is told instead, and can disconnect once it settles.
+        if (this.state !== AdapterState.Connected && this.connecting) {
+            const error = new WalletDisconnectedError();
+            error.message = 'Cannot disconnect while the wallet is connecting.';
+            throw error;
+        }
+
+        // Invalidates callbacks that are mid-await, so they cannot restore address/scope
+        // after the teardown below.
         this._connectionGeneration++;
 
         if (this.state !== AdapterState.Connected) {
@@ -213,7 +273,24 @@ export class MetaMaskAdapter extends AddonAdapter {
         this.setState(AdapterState.Disconnect);
         this.emit('disconnect');
 
-        await this._client.revokeSession({ scopes: [Scope.MAINNET, Scope.NILE, Scope.SHASTA] });
+        // The revoke below drops any request still pending, so a switch in flight would never settle.
+        const switchAborted = new WalletDisconnectedError();
+        switchAborted.message = 'The wallet was disconnected before the chain switch finished.';
+        this._abortSwitchChain?.(switchAborted);
+
+        // The adapter is already disconnected at this point, so a failed revoke is reported
+        // through the `error` event rather than by rejecting this call.
+        const revoke = (async () => this._client.revokeSession({ scopes: [Scope.MAINNET, Scope.NILE, Scope.SHASTA] }))()
+            .catch((error: any) => {
+                this.emit('error', new WalletDisconnectionError(error?.message, error));
+            })
+            .finally(() => {
+                if (this._disconnectPromise === revoke) {
+                    this._disconnectPromise = null;
+                }
+            });
+        this._disconnectPromise = revoke;
+        await revoke;
     }
 
     /**
@@ -265,7 +342,7 @@ export class MetaMaskAdapter extends AddonAdapter {
                 signature: [result.signature],
             };
         } catch (error: any) {
-            if (error instanceof Error || (typeof error === 'object' && error.message)) {
+            if (error instanceof Error || (error && typeof error === 'object' && error.message)) {
                 throw new WalletSignTransactionError(error.message, error);
             }
             if (typeof error === 'string') {
@@ -294,7 +371,7 @@ export class MetaMaskAdapter extends AddonAdapter {
             });
             return result.signature;
         } catch (error: any) {
-            if (error instanceof Error || (typeof error === 'object' && error.message)) {
+            if (error instanceof Error || (error && typeof error === 'object' && error.message)) {
                 throw new WalletSignMessageError(error.message, error);
             }
             if (typeof error === 'string') {
@@ -328,13 +405,22 @@ export class MetaMaskAdapter extends AddonAdapter {
         }
 
         this._switchingToScope = newScope;
-        // The promise is the mutex; `finally` releases it on both success and failure, so a
-        // throw from any step cannot leave later calls permanently blocked.
-        this._switchChainPromise = this._doSwitchChain(chainId, newScope).finally(() => {
-            this._switchChainPromise = null;
-            this._switchingToScope = undefined;
+        // disconnect() settles the switch through this: its revoke drops the pending wallet
+        // request, which would otherwise never answer and keep the mutex held for good.
+        const aborted = new Promise<never>((_, reject) => {
+            this._abortSwitchChain = reject;
         });
-        return this._switchChainPromise;
+        // The promise is the mutex; `finally` releases it on success, failure and abort, so
+        // no step can leave later calls permanently blocked.
+        const promise = Promise.race([this._doSwitchChain(chainId, newScope), aborted]).finally(() => {
+            if (this._switchChainPromise === promise) {
+                this._switchChainPromise = null;
+                this._switchingToScope = undefined;
+                this._abortSwitchChain = undefined;
+            }
+        });
+        this._switchChainPromise = promise;
+        return promise;
     }
 
     /**
@@ -350,18 +436,39 @@ export class MetaMaskAdapter extends AddonAdapter {
             return;
         }
 
+        const generation = this._connectionGeneration;
+        const account = `${newScope}:${this._address}` as CaipAccountId;
+        const hasAccount = (session: SessionData | undefined) =>
+            !!session?.sessionScopes?.[newScope]?.accounts?.includes(account);
+
         let session = await this._client.getSession();
-        let isChainInSession = session?.sessionScopes[newScope]?.accounts?.includes(`${newScope}:${this._address}`);
-        if (!isChainInSession) {
-            // Create session for the new scope
-            await this.createSession(newScope, this.address ? [this.address] : undefined);
+        if (!hasAccount(session)) {
+            // Ask the wallet to add the new scope for the current account. Address and scope
+            // stay untouched until the result is checked, so a failed switch keeps the
+            // current network and account.
+            await this._client.createSession({
+                optionalScopes: {
+                    [newScope]: {
+                        accounts: this._address ? [account] : [],
+                        methods: [],
+                        notifications: [],
+                    },
+                },
+                sessionProperties: {
+                    tron_accountChanged_notifications: true,
+                },
+            });
             session = await this._client.getSession();
-            isChainInSession = session?.sessionScopes[newScope]?.accounts?.includes(`${newScope}:${this._address}`);
-            if (!isChainInSession) {
+            if (!hasAccount(session)) {
                 throw new WalletSwitchChainError('Failed to switch chain');
             }
         }
 
+        // Disconnected while the wallet was answering: the result belongs to a connection
+        // that no longer exists. disconnect() has already settled the caller's promise.
+        if (this._connectionGeneration !== generation) {
+            return;
+        }
         this.setScope(newScope);
     }
 
@@ -484,7 +591,9 @@ export class MetaMaskAdapter extends AddonAdapter {
     }
 
     protected async _beforeConnect(): Promise<boolean> {
-        if (this.connected || this.connecting) {
+        // Not `connecting`: `_connect()` raises it before calling this, and the base class
+        // already serialises connect() calls.
+        if (this.connected) {
             return false;
         }
         await this._checkWalletPromise;
@@ -583,7 +692,7 @@ export class MetaMaskAdapter extends AddonAdapter {
             this.setAddress(null);
             return;
         }
-        const scopeAccounts = session?.sessionScopes[scope]?.accounts;
+        const scopeAccounts = session?.sessionScopes?.[scope]?.accounts;
         // In case the Tron scope is available but without any accounts
         // Could happen if the user already created a session using ethereum injected provider for example or the SDK
         // Don't disconnect so that we can create/update a new session
@@ -614,7 +723,18 @@ export class MetaMaskAdapter extends AddonAdapter {
      * @param handler Optional custom handler for the event.
      */
     private startListeners(handler?: (data: any) => void) {
-        this._removeAccountsChangedListener = this._client.onNotification(handler ?? this.handleEvents.bind(this));
+        // Never two handlers for one notification.
+        this._removeAccountsChangedListener?.();
+        // The SDK calls notification handlers synchronously and ignores what they return, so
+        // a rejection here would surface only as an unhandled rejection.
+        const onNotification =
+            handler ??
+            ((data: any) => {
+                this.handleEvents(data).catch((error: any) => {
+                    this.emit('error', error instanceof WalletError ? error : new WalletError(error?.message, error));
+                });
+            });
+        this._removeAccountsChangedListener = this._client.onNotification(onNotification);
     }
 
     /**
@@ -673,15 +793,17 @@ export class MetaMaskAdapter extends AddonAdapter {
      * @param address - The address to set, or null if disconnected.
      */
     private setAddress(address: string | null) {
-        if (this._address === address) {
+        const previous = this._address;
+        if (previous === address) {
             return;
         }
 
-        if (address) {
-            this.emit('accountsChanged', address, this._address || '');
-        }
-
+        // Assigned first: listeners read `adapter.address` inside the callback.
         this._address = address;
+
+        if (address) {
+            this.emit('accountsChanged', address, previous || '');
+        }
     }
 
     /**

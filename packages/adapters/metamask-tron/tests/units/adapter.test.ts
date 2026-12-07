@@ -2,7 +2,10 @@ import { describe, test, expect, vi, afterEach } from 'vitest';
 import {
     AdapterState,
     WalletDisconnectedError,
+    WalletDisconnectionError,
     WalletReadyState,
+    WalletSignMessageError,
+    WalletSignTransactionError,
     WalletSwitchChainError,
 } from '@tronweb3/tronwallet-abstract-adapter';
 import { MetaMaskAdapter } from '../../src/adapter.js';
@@ -505,93 +508,383 @@ describe('MetaMaskAdapter', () => {
         });
     });
 
-    describe('disconnect during an in-flight connect', () => {
+    describe('lifecycle: connect, page-load restore, disconnect', () => {
         afterEach(() => {
             vi.restoreAllMocks();
         });
 
-        /**
-         * Adapter whose session creation is held open, standing in for MetaMask still showing
-         * its approval prompt.
-         */
-        function createConnectingAdapter() {
-            const adapter = new MetaMaskAdapter();
-            let approve!: () => void;
-            const walletPrompt = new Promise<void>((resolve) => {
-                approve = resolve;
+        function deferred<T = void>() {
+            let resolve!: (value: T) => void;
+            let reject!: (error: unknown) => void;
+            const promise = new Promise<T>((res, rej) => {
+                resolve = res;
+                reject = rej;
             });
-            const internals = adapter as unknown as {
-                _client: any;
-                _readyState: WalletReadyState;
-                _address: string | null;
-                _scope: Scope | undefined;
-                _beforeConnect: () => Promise<boolean>;
-                tryRestoringSession: () => Promise<void>;
-                createSession: (scope: Scope) => Promise<void>;
-                startListeners: () => void;
-                checkSecurity: () => Promise<void>;
-            };
+            return { promise, resolve, reject };
+        }
+
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        type Internals = {
+            _client: any;
+            _readyState: WalletReadyState;
+            _state: AdapterState;
+            _address: string | null;
+            _scope: Scope | undefined;
+            _beforeConnect: () => Promise<boolean>;
+            tryRestoringSession: () => Promise<void>;
+            createSession: (scope: Scope) => Promise<void>;
+            checkSecurity: () => Promise<void>;
+            startRestore: () => Promise<void>;
+            handleEvents: (data: any) => Promise<void>;
+        };
+
+        /**
+         * Adapter with a stubbed client. `createSession` resolves only once the wallet prompt
+         * is approved, then reports a selected account.
+         */
+        function createAdapter(client: Record<string, unknown> = {}) {
+            const adapter = new MetaMaskAdapter();
+            const prompt = deferred();
+            const internals = adapter as unknown as Internals;
             internals._readyState = WalletReadyState.Found;
             internals.checkSecurity = vi.fn().mockResolvedValue(undefined);
             // Skip the wallet-availability probe, which otherwise waits on a real timeout.
             internals._beforeConnect = vi.fn().mockResolvedValue(true);
             internals.tryRestoringSession = vi.fn().mockResolvedValue(undefined);
-            internals.startListeners = vi.fn();
-            internals._client = { revokeSession: vi.fn().mockResolvedValue(undefined) };
-            // Resolves only once the prompt is approved, then reports a selected account.
+            internals._client = {
+                revokeSession: vi.fn().mockResolvedValue(undefined),
+                onNotification: vi.fn(() => () => undefined),
+                ...client,
+            };
             internals.createSession = vi.fn(async () => {
-                await walletPrompt;
+                await prompt.promise;
                 internals._address = ADDRESS;
                 internals._scope = Scope.MAINNET;
             });
-            return { adapter, internals, approve };
+            return { adapter, internals, approve: () => prompt.resolve() };
         }
 
-        test('should not connect when disconnect() is called while the prompt is open', async () => {
-            const { adapter, approve } = createConnectingAdapter();
+        function connected(client: Record<string, unknown> = {}) {
+            const ctx = createAdapter(client);
+            ctx.internals._state = AdapterState.Connected;
+            ctx.internals._address = ADDRESS;
+            ctx.internals._scope = Scope.MAINNET;
+            return ctx;
+        }
+
+        // UP-29: a connection is not cancelled halfway; disconnect() is refused instead.
+        test('disconnect() during connect() rejects with WalletDisconnectedError and the connection completes', async () => {
+            const { adapter, approve } = createAdapter();
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
 
             const connecting = adapter.connect();
-            // Let connect() get past `_beforeConnect()` and reach the wallet prompt.
-            await Promise.resolve();
             expect(adapter.connecting).toBe(true);
+            await expect(adapter.disconnect()).rejects.toThrow(WalletDisconnectedError);
+            await expect(adapter.disconnect()).rejects.toThrow('Cannot disconnect while the wallet is connecting.');
 
-            // The caller changes their mind before the wallet answers.
-            await adapter.disconnect();
-
-            // The user approves anyway.
-            approve();
-            await connecting;
-
-            expect(adapter.state).toEqual(AdapterState.Disconnect);
-            expect(adapter.connected).toBe(false);
-            expect(adapter.address).toBeNull();
-        });
-
-        test('should not emit connect when the attempt was cancelled', async () => {
-            const { adapter, approve } = createConnectingAdapter();
-            const onConnect = vi.fn();
-            adapter.on('connect', onConnect);
-
-            const connecting = adapter.connect();
-            await adapter.disconnect();
-            approve();
-            await connecting;
-
-            expect(onConnect).not.toHaveBeenCalled();
-        });
-
-        test('should still connect when no disconnect happens', async () => {
-            const { adapter, approve } = createConnectingAdapter();
-            const onConnect = vi.fn();
-            adapter.on('connect', onConnect);
-
-            const connecting = adapter.connect();
             approve();
             await connecting;
 
             expect(adapter.state).toEqual(AdapterState.Connected);
             expect(adapter.address).toEqual(ADDRESS);
-            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            // Once settled, disconnect() works again.
+            await adapter.disconnect();
+            expect(adapter.state).toEqual(AdapterState.Disconnect);
+        });
+
+        test('disconnect() during connect() rejects even before the security check has finished', async () => {
+            const { adapter, internals, approve } = createAdapter();
+            const security = deferred<boolean>();
+            internals._beforeConnect = vi.fn(() => security.promise);
+
+            const connecting = adapter.connect();
+            await expect(adapter.disconnect()).rejects.toThrow(WalletDisconnectedError);
+
+            security.resolve(true);
+            approve();
+            await connecting;
+            expect(adapter.connected).toBe(true);
+        });
+
+        test('a connect() rejected by the wallet leaves disconnect() usable', async () => {
+            const { adapter, internals } = createAdapter();
+            internals.createSession = vi.fn().mockRejectedValue(new Error('User rejected'));
+            adapter.on('error', () => undefined);
+
+            await expect(adapter.connect()).rejects.toThrow('User rejected');
+            expect(adapter.connecting).toBe(false);
+            await expect(adapter.disconnect()).resolves.toBeUndefined();
+        });
+
+        // UP-31
+        test('disconnect() during the page-load restore rejects and the restore still connects', async () => {
+            const { adapter, internals } = createAdapter();
+            const security = deferred();
+            internals.tryRestoringSession = vi.fn(async () => {
+                internals._address = ADDRESS;
+                internals._scope = Scope.MAINNET;
+            });
+            internals.checkSecurity = vi.fn(() => security.promise);
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            const restore = internals.startRestore();
+            await tick();
+            expect(adapter.connecting).toBe(true);
+            await expect(adapter.disconnect()).rejects.toThrow(WalletDisconnectedError);
+
+            security.resolve();
+            await restore;
+            expect(adapter.connecting).toBe(false);
+            expect(adapter.state).toEqual(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+        });
+
+        // UP-27
+        test('connect() during the page-load restore shares its result', async () => {
+            const { adapter, internals } = createAdapter();
+            const session = deferred();
+            internals.tryRestoringSession = vi.fn(async () => {
+                await session.promise;
+                internals._address = ADDRESS;
+                internals._scope = Scope.MAINNET;
+            });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            const restore = internals.startRestore();
+            const connecting = adapter.connect();
+            session.resolve();
+            await Promise.all([restore, connecting]);
+
+            expect(adapter.connected).toBe(true);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(internals.tryRestoringSession).toHaveBeenCalledTimes(1);
+            expect(internals.createSession).not.toHaveBeenCalled();
+            expect(internals._client.onNotification).toHaveBeenCalledTimes(1);
+        });
+
+        test('connect() during a page-load restore that finds no session goes on to ask the wallet', async () => {
+            const { adapter, internals, approve } = createAdapter();
+            const session = deferred();
+            internals.tryRestoringSession = vi.fn(() => session.promise);
+
+            const restore = internals.startRestore();
+            const connecting = adapter.connect();
+            session.resolve();
+            await restore;
+            approve();
+            await connecting;
+
+            expect(internals.createSession).toHaveBeenCalledTimes(1);
+            expect(adapter.connected).toBe(true);
+        });
+
+        test('startListeners() replaces the previous handler instead of adding a second one', () => {
+            const { internals } = connected();
+            const removers = [vi.fn(), vi.fn()];
+            internals._client.onNotification = vi.fn(() => removers.shift());
+            const start = (internals as unknown as { startListeners: () => void }).startListeners.bind(internals);
+
+            start();
+            const firstRemover = (internals as any)._removeAccountsChangedListener;
+            start();
+
+            expect(firstRemover).toHaveBeenCalledTimes(1);
+        });
+
+        // UP-13
+        test('connect() right after disconnect() waits for the revoke to finish', async () => {
+            const revoke = deferred();
+            const { adapter, internals, approve } = connected({ revokeSession: vi.fn(() => revoke.promise) });
+
+            const disconnecting = adapter.disconnect();
+            expect(adapter.state).toEqual(AdapterState.Disconnect);
+            const connecting = adapter.connect();
+            await tick();
+            expect(internals.tryRestoringSession).not.toHaveBeenCalled();
+            expect(internals.createSession).not.toHaveBeenCalled();
+
+            revoke.resolve();
+            await disconnecting;
+            approve();
+            await connecting;
+            expect(internals.createSession).toHaveBeenCalledTimes(1);
+            expect(adapter.connected).toBe(true);
+        });
+
+        // UP-33 (UP-40): already disconnected, so a failed revoke is an error event, not a rejection
+        test('a failed revoke resolves disconnect() and emits WalletDisconnectionError', async () => {
+            const { adapter } = connected({ revokeSession: vi.fn().mockRejectedValue(new Error('revoke failed')) });
+            const onError = vi.fn();
+            const onDisconnect = vi.fn();
+            adapter.on('error', onError);
+            adapter.on('disconnect', onDisconnect);
+
+            await expect(adapter.disconnect()).resolves.toBeUndefined();
+            expect(onDisconnect).toHaveBeenCalledTimes(1);
+            expect(onError).toHaveBeenCalledTimes(1);
+            expect(onError.mock.calls[0][0]).toBeInstanceOf(WalletDisconnectionError);
+        });
+
+        // UP-33
+        test('a failing notification handler reports through the error event', async () => {
+            let handler!: (data: any) => void;
+            const { adapter, internals } = connected({
+                getSession: vi.fn().mockRejectedValue(new Error('getSession failed')),
+                onNotification: vi.fn((h: (data: any) => void) => {
+                    handler = h;
+                    return () => undefined;
+                }),
+            });
+            (internals as unknown as { startListeners: () => void }).startListeners();
+            const onError = vi.fn();
+            adapter.on('error', onError);
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+
+            try {
+                handler({
+                    method: 'wallet_notify',
+                    params: { notification: { method: 'metamask_accountsChanged', params: [ADDRESS] } },
+                });
+                await tick();
+                await tick();
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
+            expect(onError).toHaveBeenCalledTimes(1);
+            expect(onError.mock.calls[0][0].message).toEqual('getSession failed');
+            expect(unhandled).not.toHaveBeenCalled();
+        });
+
+        // UP-07
+        test('accountsChanged listeners read the new address from the adapter', () => {
+            const { adapter, internals } = connected();
+            const NEW_ADDRESS = 'TQ2fBcAV5Y8dxbFmVCWLbYVQ4bqfCFPqPS';
+            const seen: Array<[string, string, string | null]> = [];
+            adapter.on('accountsChanged', (address, previous) => seen.push([address, previous, adapter.address]));
+
+            (internals as unknown as { setAddress: (a: string | null) => void }).setAddress(NEW_ADDRESS);
+
+            expect(seen).toEqual([[NEW_ADDRESS, ADDRESS, NEW_ADDRESS]]);
+        });
+
+        // UP-34
+        test('a null rejection from the wallet becomes a WalletSign*Error, not a TypeError', async () => {
+            const { adapter } = connected({ invokeMethod: vi.fn().mockRejectedValue(null) });
+            const tx = { raw_data: { contract: [{ type: 'TransferContract' }] }, raw_data_hex: '0a02fe' } as any;
+
+            await expect(adapter.signTransaction(tx)).rejects.toBeInstanceOf(WalletSignTransactionError);
+            await expect(adapter.signMessage('hello')).rejects.toBeInstanceOf(WalletSignMessageError);
+        });
+    });
+
+    describe('switchChain and disconnect', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        function connectedForSwitch(client: Record<string, unknown>) {
+            const { adapter, internals } = createConnectedAdapter(vi.fn());
+            const full = internals as unknown as {
+                _client: any;
+                _state: AdapterState;
+                _scope: Scope | undefined;
+                _address: string | null;
+                _switchChainPromise: Promise<void> | null;
+            };
+            full._client = {
+                revokeSession: vi.fn().mockResolvedValue(undefined),
+                onNotification: () => () => undefined,
+                ...client,
+            };
+            full._state = AdapterState.Connected;
+            return { adapter, internals: full };
+        }
+
+        // UP-30
+        test('disconnect() settles an in-flight switch and frees the mutex', async () => {
+            let answerPrompt!: () => void;
+            const createSession = vi.fn(
+                () =>
+                    new Promise<void>((resolve) => {
+                        answerPrompt = resolve;
+                    })
+            );
+            const getSession = vi
+                .fn()
+                .mockResolvedValueOnce({ sessionScopes: {} })
+                .mockResolvedValue(sessionWithNileAccount());
+            const { adapter, internals } = connectedForSwitch({ createSession, getSession });
+
+            const switching = adapter.switchChain(NILE_CHAIN_ID);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(createSession).toHaveBeenCalledTimes(1);
+
+            await adapter.disconnect();
+            await expect(switching).rejects.toThrow(WalletDisconnectedError);
+            expect(internals._switchChainPromise).toBeNull();
+
+            // The wallet answers the old prompt late: the network must not change.
+            answerPrompt();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(internals._scope).toBeUndefined();
+            expect(localStorage.getItem('metamaskAdapterScope')).not.toEqual(Scope.NILE);
+        });
+
+        // UP-30 / upstream #238 item 5
+        test('a failed switch keeps the current network and account', async () => {
+            const createSession = vi.fn().mockResolvedValue({});
+            const getSession = vi.fn().mockResolvedValue({
+                sessionScopes: {
+                    [Scope.MAINNET]: { accounts: [`${Scope.MAINNET}:${ADDRESS}`] },
+                    [Scope.NILE]: { accounts: [`${Scope.NILE}:TQ2fBcAV5Y8dxbFmVCWLbYVQ4bqfCFPqPS`] },
+                },
+            });
+            const { adapter, internals } = connectedForSwitch({ createSession, getSession });
+            const onChainChanged = vi.fn();
+            const onAccountsChanged = vi.fn();
+            adapter.on('chainChanged', onChainChanged);
+            adapter.on('accountsChanged', onAccountsChanged);
+
+            await expect(adapter.switchChain(NILE_CHAIN_ID)).rejects.toThrow(WalletSwitchChainError);
+            expect(internals._scope).toEqual(Scope.MAINNET);
+            expect(adapter.address).toEqual(ADDRESS);
+            expect(onChainChanged).not.toHaveBeenCalled();
+            expect(onAccountsChanged).not.toHaveBeenCalled();
+        });
+
+        // UP-44
+        test('a session without sessionScopes fails the switch with WalletSwitchChainError', async () => {
+            const createSession = vi.fn().mockResolvedValue({});
+            const getSession = vi.fn().mockResolvedValue({});
+            const { adapter } = connectedForSwitch({ createSession, getSession });
+
+            await expect(adapter.switchChain(NILE_CHAIN_ID)).rejects.toThrow(WalletSwitchChainError);
+        });
+
+        test('a switch after reconnecting starts a new wallet request', async () => {
+            const createSession = vi.fn(() => new Promise<void>(() => undefined));
+            const getSession = vi.fn().mockResolvedValue({ sessionScopes: {} });
+            const { adapter, internals } = connectedForSwitch({ createSession, getSession });
+
+            const first = adapter.switchChain(NILE_CHAIN_ID);
+            first.catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await adapter.disconnect();
+
+            internals._state = AdapterState.Connected;
+            internals._scope = Scope.MAINNET;
+            internals._address = ADDRESS;
+            const second = adapter.switchChain(NILE_CHAIN_ID);
+            expect(second).not.toBe(first);
+            second.catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(createSession).toHaveBeenCalledTimes(2);
         });
     });
 });
