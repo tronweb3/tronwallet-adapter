@@ -15,7 +15,7 @@ allowBuilds:
     sharp: true
     utf-8-validate: true
 overrides:
-    minimatch: '11.0.8'
+    minimatch: '11.0.10'
     postcss: '8.5.23'
     glob: '14.0.6'
     'ws@>=7.0.0 <7.5.14': '7.5.14'
