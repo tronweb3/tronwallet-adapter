@@ -224,4 +224,26 @@ describe('ImTokenAdapter - extended', () => {
             expect((adapter as any).checkReadyInterval).toBeNull();
         });
     });
+
+    describe('connect is emitted once per connection', () => {
+        function install(ready: boolean) {
+            const wallet = makeWallet();
+            (wallet.tronWeb as any).ready = ready;
+            (window as any).imToken = {};
+            (window as any).tronWeb = wallet.tronWeb;
+        }
+
+        test('when connect() is called before the initial restore finishes', async () => {
+            install(true);
+            const adapter = new ImTokenAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+    });
 });

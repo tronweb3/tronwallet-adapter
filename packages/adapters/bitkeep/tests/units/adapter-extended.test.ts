@@ -256,4 +256,53 @@ describe('BitKeepAdapter - extended', () => {
             expect((adapter as any).checkReadyInterval).toBeNull();
         });
     });
+
+    describe('connect is emitted once per connection', () => {
+        function install(ready: boolean) {
+            // A wallet that is not ready yet has no account either.
+            const wallet = makeWallet(ready ? ADDRESS : '');
+            const tronLink: any = { ...wallet.tron, ready, tronWeb: wallet.tronWeb };
+            (window as any).isBitKeep = true;
+            (window as any).bitkeep = { tronLink, tronWeb: wallet.tronWeb };
+            return tronLink;
+        }
+        afterEach(() => {
+            (window as any).bitkeep = undefined;
+        });
+
+        test('when the user approves while the ready poll is still running', async () => {
+            const tronLink = install(false);
+            tronLink.request.mockImplementation(async () => {
+                await new Promise((r) => setTimeout(r, 500));
+                tronLink.ready = true;
+                tronLink.tronWeb.defaultAddress.base58 = ADDRESS;
+                return { code: 200 };
+            });
+            const adapter = new BitKeepAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('when connect() is called before the initial restore finishes', async () => {
+            const tronLink = install(true);
+            tronLink.request.mockResolvedValue({ code: 200 });
+            const adapter = new BitKeepAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+    });
 });

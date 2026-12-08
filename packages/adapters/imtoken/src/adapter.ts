@@ -57,17 +57,10 @@ export class ImTokenAdapter extends AddonAdapter {
         }
         if (supportImToken()) {
             this._readyState = WalletReadyState.Found;
-            this._updateWallet().then(() => {
-                if (this.connected) {
-                    this.emit('connect', this.address || '');
-                }
-            });
+            // `_updateWallet` emits `connect` itself when it restores a connection.
+            void this._updateWallet();
         } else {
-            this._checkWallet().then(() => {
-                if (this.connected) {
-                    this.emit('connect', this.address || '');
-                }
-            });
+            void this._checkWallet();
         }
     }
 
@@ -114,8 +107,10 @@ export class ImTokenAdapter extends AddonAdapter {
             const wallet = this._wallet as TronLinkWallet;
             const address = assertConnectAddress(wallet.tronWeb.defaultAddress?.base58);
             this.setAddress(address);
-            this.setState(AdapterState.Connected);
-            this.emit('connect', this.address || '');
+            // The ready poll or the initial restore may have connected while the request was open.
+            if (this.setState(AdapterState.Connected)) {
+                this.emit('connect', this.address || '');
+            }
         } catch (error: any) {
             const err = error instanceof WalletError ? error : new WalletConnectionError(error?.message, error);
             this.emit('error', err);
@@ -204,9 +199,6 @@ export class ImTokenAdapter extends AddonAdapter {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
-                if (this.connected) {
-                    this.emit('connect', this.address || '');
-                }
             } else if (times > maxTimes) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
@@ -313,18 +305,22 @@ export class ImTokenAdapter extends AddonAdapter {
             state = AdapterState.NotFound;
         }
         this.setAddress(address);
-        this.setState(state);
+        // Emit only on the transition, so a connect() that already got here does not repeat it.
+        if (this.setState(state) && state === AdapterState.Connected) {
+            this.emit('connect', address || '');
+        }
     };
 
     private setAddress(address: string | null) {
         this._address = address;
     }
 
-    private setState(state: AdapterState) {
+    /** @returns whether the state changed */
+    private setState(state: AdapterState): boolean {
         const preState = this.state;
-        if (state !== preState) {
-            this._state = state;
-            this.emit('stateChanged', state);
-        }
+        if (state === preState) return false;
+        this._state = state;
+        this.emit('stateChanged', state);
+        return true;
     }
 }

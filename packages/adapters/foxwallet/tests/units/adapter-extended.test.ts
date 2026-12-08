@@ -195,4 +195,66 @@ describe('FoxWalletAdapter - extended', () => {
             expect(onConnect).not.toHaveBeenCalled();
         });
     });
+
+    describe('connect is emitted once per connection', () => {
+        const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148';
+        function install(address: string) {
+            Object.defineProperty(navigator, 'userAgent', { value: MOBILE_UA, configurable: true });
+            const wallet = makeWallet(address);
+            const tronLink: any = { ...wallet.tron, tronWeb: wallet.tronWeb };
+            (window as any).foxwallet = { tronLink };
+            return tronLink;
+        }
+
+        test('when the user approves while the ready poll is still running', async () => {
+            const tronLink = install('');
+            tronLink.request.mockImplementation(async () => {
+                await new Promise((r) => setTimeout(r, 500));
+                tronLink.tronWeb.defaultAddress.base58 = ADDRESS;
+                return { code: 200 };
+            });
+            const adapter = new FoxWalletAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('when connect() is called before the initial restore finishes', async () => {
+            const tronLink = install(ADDRESS);
+            tronLink.request.mockResolvedValue({ code: 200 });
+            const adapter = new FoxWalletAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('when a late-injected wallet restores while the security check is slow', async () => {
+            Object.defineProperty(navigator, 'userAgent', { value: MOBILE_UA, configurable: true });
+            vi.spyOn(FoxWalletAdapter.prototype as any, 'checkSecurity').mockImplementation(
+                () => new Promise((r) => setTimeout(r, 50))
+            );
+            const adapter = new FoxWalletAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(150);
+            install(ADDRESS);
+            await vi.advanceTimersByTimeAsync(1000);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+    });
 });
