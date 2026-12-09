@@ -27,11 +27,21 @@ vi.mock('@ledgerhq/hw-app-trx', () => {
 vi.mock('@ledgerhq/hw-transport-webhid', () => {
     const TransportWebHID = {
         create: vi.fn().mockImplementation(async () => {
-            return {
+            const disconnectListeners = new Set<(error?: unknown) => void>();
+            const transport = {
                 close: async () => {
                     return (TransportWebHID as any)._close?.();
                 },
+                on: (event: string, cb: (error?: unknown) => void) => {
+                    if (event === 'disconnect') disconnectListeners.add(cb);
+                },
+                off: (event: string, cb: (error?: unknown) => void) => {
+                    if (event === 'disconnect') disconnectListeners.delete(cb);
+                },
+                disconnectListeners,
             };
+            (TransportWebHID as any)._lastTransport = transport;
+            return transport;
         }),
     };
     return { default: TransportWebHID };
@@ -433,5 +443,53 @@ describe('signTransaction() hash fallback', () => {
 
         await expect(signing).rejects.toThrow('disconnected or reconnected');
         expect(_signTransactionHash).not.toHaveBeenCalled();
+    });
+
+    describe('device unplugged during an operation', () => {
+        function unplugLastTransport() {
+            const transport = (TransportWebHID as any)._lastTransport;
+            // Like the real WebHID transport, `close()` waits for the read that never finishes.
+            addPropertyToTransport('_close', () => new Promise(() => undefined));
+            transport.disconnectListeners.forEach((cb) => cb(new Error('DisconnectedDevice')));
+            return transport;
+        }
+
+        test('ends the pending signature and lets the next request reach the replugged device', async () => {
+            const _signMessage = vi
+                .fn()
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValueOnce('result');
+            addPropertyToTrx('_signPersonalMessage', _signMessage);
+            const wallet = new LedgerWallet({});
+            await wallet.connect({ account: { address: 'address', index: 0 } });
+
+            const pending = wallet.signPersonalMessage('first');
+            const queued = wallet.signPersonalMessage('second');
+            await waitFor(() => expect(_signMessage).toHaveBeenCalledTimes(1));
+            const unplugged = unplugLastTransport();
+            addPropertyToTransport('_close', undefined);
+
+            await expect(pending).rejects.toThrow('The Ledger device was disconnected');
+            await expect(queued).resolves.toBe('result');
+            expect(_signMessage).toHaveBeenCalledTimes(2);
+            expect(unplugged.disconnectListeners.size).toBe(0);
+        });
+
+        test('ends a pending address confirmation', async () => {
+            const _getAddress = vi
+                .fn()
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValueOnce({ address: 'address', publicKey: 'key' });
+            addPropertyToTrx('_getAddress', _getAddress);
+            const wallet = new LedgerWallet({});
+
+            const confirming = wallet.getAddress(0, true);
+            await waitFor(() => expect(_getAddress).toHaveBeenCalledTimes(1));
+            unplugLastTransport();
+            addPropertyToTransport('_close', undefined);
+
+            await expect(confirming).rejects.toThrow('The Ledger device was disconnected');
+            await expect(wallet.getAddress(0, false)).resolves.toEqual({ address: 'address', publicKey: 'key' });
+        });
     });
 });

@@ -108,10 +108,36 @@ const defaultSelectAccount: SelectAccount = async function ({ accounts, ledgerUt
 
     return account;
 };
+/**
+ * Rejects once the transport reports that the device was unplugged or stopped responding to writes.
+ */
+function watchForUnplug(transport: Transport) {
+    let lost = false;
+    let onDisconnect: (error?: unknown) => void = () => undefined;
+    const lostPromise = new Promise<never>((_, reject) => {
+        onDisconnect = (error?: unknown) => {
+            lost = true;
+            const reason = new Error('[Ledger]: The Ledger device was disconnected. Reconnect it and try again.');
+            (reason as Error & { cause?: unknown }).cause = error;
+            reject(reason);
+        };
+    });
+    // Nothing races the promise when the device goes away between operations.
+    lostPromise.catch(() => undefined);
+    transport.on('disconnect', onDisconnect);
+    return {
+        lost: lostPromise,
+        isLost: () => lost,
+        stop: () => transport.off('disconnect', onDisconnect),
+    };
+}
+
 export class LedgerWallet {
     private accounts: Account[];
     private app: Eth | null = null;
     private transport: Transport | null = null;
+    // Watches the open transport for an unplugged device; see `withDevice`.
+    private deviceWatch: { lost: Promise<never>; isLost: () => boolean; stop: () => void } | null = null;
     private queue: Promise<unknown> = Promise.resolve();
     // Bumped on every connect and disconnect, so queued signing can tell the account changed.
     private session = 0;
@@ -293,13 +319,8 @@ export class LedgerWallet {
             if (session !== this.session) {
                 throw new Error('[Ledger]: The wallet was disconnected or reconnected before the request ran.');
             }
-            try {
-                await this.makeApp();
-                // this.app is guaranteed to be non-null here by makeApp
-                return await action(this.app!, path);
-            } finally {
-                await this.cleanUp();
-            }
+            // this.app is guaranteed to be non-null here by makeApp
+            return this.withDevice(() => action(this.app!, path));
         });
     }
 
@@ -310,9 +331,8 @@ export class LedgerWallet {
         if (from >= to) {
             throw new Error('getAccount parameter error: from cannot be bigger than to.');
         }
-        return this.enqueue(async () => {
-            try {
-                await this.makeApp();
+        return this.enqueue(() =>
+            this.withDevice(async () => {
                 const obj: Record<string, Account> = {};
                 for (let i = from; i < to; i++) {
                     const account = await this.getAccount(i);
@@ -322,22 +342,13 @@ export class LedgerWallet {
                     this.accounts[+key] = obj[key];
                 });
                 return this.accounts.slice(from, to);
-            } finally {
-                await this.cleanUp();
-            }
-        });
+            })
+        );
     };
 
     public getAddress = async (index: number, display = false): Promise<{ publicKey: string; address: string }> => {
-        return this.enqueue(async () => {
-            const path = this.getPathForIndex(index);
-            try {
-                await this.makeApp();
-                return await this.app!.getAddress(path, display);
-            } finally {
-                await this.cleanUp();
-            }
-        });
+        const path = this.getPathForIndex(index);
+        return this.enqueue(() => this.withDevice(() => this.app!.getAddress(path, display)));
     };
 
     private async getAccount(index: number) {
@@ -372,20 +383,43 @@ export class LedgerWallet {
         // @ledgerhq/errors, whose extensionless ESM imports Node cannot resolve, so a static
         // import breaks server-side ESM imports of this package and the aggregate package.
         const { default: TransportWebHID } = await import('@ledgerhq/hw-transport-webhid');
-        this.transport = await TransportWebHID.create();
-        this.app = new Eth(this.transport);
+        const transport = await TransportWebHID.create();
+        this.transport = transport;
+        this.app = new Eth(transport);
+        this.deviceWatch = watchForUnplug(transport);
+    }
+
+    /**
+     * Run one device operation on a fresh transport, then close it.
+     *
+     * The WebHID transport never settles a pending read when the device is unplugged, so an
+     * operation waiting for the user to confirm on the device would never finish and would
+     * block every operation queued behind it. Racing it against the unplug ends it instead.
+     */
+    private async withDevice<T>(operation: () => Promise<T>): Promise<T> {
+        try {
+            await this.makeApp();
+            return await Promise.race([operation(), this.deviceWatch!.lost]);
+        } finally {
+            await this.cleanUp();
+        }
     }
 
     private async cleanUp() {
         const transport = this.transport;
+        const deviceWatch = this.deviceWatch;
         this.app = null;
         this.transport = null;
+        this.deviceWatch = null;
+        deviceWatch?.stop();
+        // `close()` first waits for the pending read, which never finishes once the device is
+        // unplugged. There is nothing left to close then; the next operation opens a new transport.
+        if (deviceWatch?.isLost()) return;
         try {
             await transport?.close();
         } catch {
-            // The transport may already be gone (device unplugged, permission
-            // revoked). References are dropped above, so the next operation
-            // creates a fresh transport either way.
+            // The transport may already be gone (permission revoked). References are dropped
+            // above, so the next operation creates a fresh transport either way.
         }
     }
 }

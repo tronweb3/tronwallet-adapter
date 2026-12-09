@@ -362,4 +362,46 @@ describe('LedgerWallet', () => {
             await expect(afterDisconnect).rejects.toThrow('disconnected or reconnected');
         });
     });
+
+    describe('device unplugged during an operation', () => {
+        it('ends the pending signature and lets the next request reach the replugged device', async () => {
+            await wallet.connect({ account: { index: 0, address: MOCK_ADDRESS } });
+            // The device shows the request and waits for the user to confirm.
+            ethMock.signPersonalMessage.mockImplementationOnce(() => new Promise(() => undefined));
+            const pending = wallet.signPersonalMessage('first');
+            const queued = wallet.signPersonalMessage('second');
+            await vi.waitFor(() => expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(1));
+
+            const unplugged = transportMock;
+            transportMock = createTransportMock(); // the transport opened after replugging
+            unplugged.unplug();
+
+            await expect(pending).rejects.toThrow('The Ledger device was disconnected');
+            await expect(queued).resolves.toBe(`0x${MOCK_R}${MOCK_S}1b`);
+            expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(2);
+            expect(unplugged.disconnectListeners.size).toBe(0);
+            expect(transportMock.close).toHaveBeenCalledTimes(1);
+        });
+
+        it('ends a pending address confirmation', async () => {
+            ethMock.getAddress.mockImplementationOnce(() => new Promise(() => undefined));
+            const confirming = wallet.getAddress(0, true);
+            await vi.waitFor(() => expect(ethMock.getAddress).toHaveBeenCalledTimes(1));
+
+            const unplugged = transportMock;
+            transportMock = createTransportMock();
+            unplugged.unplug();
+
+            await expect(confirming).rejects.toThrow('The Ledger device was disconnected');
+            await expect(wallet.getAddress(0, false)).resolves.toMatchObject({ address: MOCK_ADDRESS });
+        });
+
+        it('stops watching the device once an operation finishes', async () => {
+            await wallet.connect({ account: { index: 0, address: MOCK_ADDRESS } });
+            await wallet.signPersonalMessage('done');
+
+            expect(transportMock.disconnectListeners.size).toBe(0);
+            expect(transportMock.close).toHaveBeenCalledTimes(1);
+        });
+    });
 });
