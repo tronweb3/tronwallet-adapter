@@ -11,6 +11,7 @@ export default defineConfig({
         projects: [
             'packages/adapters/abstract-adapter',
             'packages/adapters/adapters',
+            'packages/adapters/altitude',
             'packages/adapters/backpack',
             'packages/adapters/binance',
             'packages/adapters/bitkeep',
