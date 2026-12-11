@@ -2,7 +2,7 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { LedgerEvmAdapter } from '../../src/adapter.js';
 
 vi.mock('@ledgerhq/hw-transport-webhid', () => ({
-    default: { create: vi.fn(async () => ({ close: vi.fn() })) },
+    default: { create: vi.fn(async () => ({ close: vi.fn(), on: vi.fn(), off: vi.fn() })) },
 }));
 
 describe('LedgerEvmAdapter', () => {

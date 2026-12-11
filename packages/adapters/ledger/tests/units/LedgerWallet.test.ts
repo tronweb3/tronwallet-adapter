@@ -17,6 +17,9 @@ vi.mock('@ledgerhq/hw-app-trx', () => {
         signTransaction(...args: any[]) {
             return (Trx as any)._signTransaction(...args);
         }
+        signTransactionHash(...args: any[]) {
+            return (Trx as any)._signTransactionHash(...args);
+        }
     }
     return { default: Trx };
 });
@@ -24,11 +27,21 @@ vi.mock('@ledgerhq/hw-app-trx', () => {
 vi.mock('@ledgerhq/hw-transport-webhid', () => {
     const TransportWebHID = {
         create: vi.fn().mockImplementation(async () => {
-            return {
+            const disconnectListeners = new Set<(error?: unknown) => void>();
+            const transport = {
                 close: async () => {
                     return (TransportWebHID as any)._close?.();
                 },
+                on: (event: string, cb: (error?: unknown) => void) => {
+                    if (event === 'disconnect') disconnectListeners.add(cb);
+                },
+                off: (event: string, cb: (error?: unknown) => void) => {
+                    if (event === 'disconnect') disconnectListeners.delete(cb);
+                },
+                disconnectListeners,
             };
+            (TransportWebHID as any)._lastTransport = transport;
+            return transport;
         }),
     };
     return { default: TransportWebHID };
@@ -344,5 +357,139 @@ describe('signTransaction() should work fine', () => {
         await wallet.connect();
         expect(wallet.address).toEqual('address');
         await expect(wallet.signTransaction({} as any)).rejects.toThrow(Error);
+    });
+});
+
+describe('queued signing across a reconnect', () => {
+    test('rejects requests queued before disconnect or reconnect instead of signing with another account', async () => {
+        let releaseFirst: (value: string) => void = () => undefined;
+        const _signMessage = vi
+            .fn()
+            .mockImplementationOnce(() => new Promise((resolve) => (releaseFirst = resolve)))
+            .mockResolvedValue('later');
+        addPropertyToTrx('_signPersonalMessage', _signMessage);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const first = wallet.signPersonalMessage('first');
+        const queued = wallet.signPersonalMessage('queued');
+        await waitFor(() => expect(_signMessage).toHaveBeenCalledTimes(1));
+
+        await wallet.connect({ account: { index: 5, address: 'address5' } });
+        releaseFirst('first-sig');
+
+        await expect(first).resolves.toEqual('first-sig');
+        await expect(queued).rejects.toThrow('disconnected or reconnected');
+        expect(_signMessage).toHaveBeenCalledTimes(1);
+        expect(_signMessage).toHaveBeenLastCalledWith(`44'/195'/2'/0/0`, Buffer.from('first').toString('hex'));
+
+        await expect(wallet.signPersonalMessage('new')).resolves.toEqual('later');
+        expect(_signMessage).toHaveBeenLastCalledWith(`44'/195'/5'/0/0`, Buffer.from('new').toString('hex'));
+
+        const afterDisconnect = wallet.signPersonalMessage('x');
+        wallet.disconnect();
+        await expect(afterDisconnect).rejects.toThrow('disconnected or reconnected');
+    });
+});
+
+describe('signTransaction() hash fallback', () => {
+    const tooManyBytes = () => Promise.reject(new Error('Too many bytes to encode.'));
+
+    test('signs the hash with the same account when the transaction is too large', async () => {
+        const _signTransactionHash = vi.fn().mockResolvedValue('aa');
+        addPropertyToTrx('_signTransaction', tooManyBytes);
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+        const close = vi.fn();
+        addPropertyToTransport('_close', close);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const transaction = await createTestTransaction();
+        const res = await wallet.signTransaction(transaction, { fallbackToHashSign: true });
+
+        expect(res.signature).toEqual(['aa']);
+        expect(_signTransactionHash).toHaveBeenCalledTimes(1);
+        expect(_signTransactionHash).toHaveBeenCalledWith(`44'/195'/2'/0/0`, transaction.txID);
+        // Both attempts share one device session.
+        expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not fall back unless asked to', async () => {
+        const _signTransactionHash = vi.fn();
+        addPropertyToTrx('_signTransaction', tooManyBytes);
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        await expect(wallet.signTransaction(await createTestTransaction())).rejects.toThrow('Too many bytes');
+        expect(_signTransactionHash).not.toHaveBeenCalled();
+    });
+
+    test('rejects instead of falling back with another account after a reconnect', async () => {
+        let failFirst: (e: Error) => void = () => undefined;
+        const _signTransaction = vi.fn(() => new Promise((_, reject) => (failFirst = reject)));
+        addPropertyToTrx('_signTransaction', _signTransaction);
+        const _signTransactionHash = vi.fn().mockResolvedValue('aa');
+        addPropertyToTrx('_signTransactionHash', _signTransactionHash);
+
+        const wallet = new LedgerWallet();
+        await wallet.connect({ account: { index: 2, address: 'address2' } });
+        const transaction = await createTestTransaction();
+        const signing = wallet.signTransaction(transaction, { fallbackToHashSign: true });
+        await waitFor(() => expect(_signTransaction).toHaveBeenCalledTimes(1));
+
+        await wallet.connect({ account: { index: 5, address: 'address5' } });
+        failFirst(new Error('Too many bytes to encode.'));
+
+        await expect(signing).rejects.toThrow('disconnected or reconnected');
+        expect(_signTransactionHash).not.toHaveBeenCalled();
+    });
+
+    describe('device unplugged during an operation', () => {
+        function unplugLastTransport() {
+            const transport = (TransportWebHID as any)._lastTransport;
+            // Like the real WebHID transport, `close()` waits for the read that never finishes.
+            addPropertyToTransport('_close', () => new Promise(() => undefined));
+            transport.disconnectListeners.forEach((cb) => cb(new Error('DisconnectedDevice')));
+            return transport;
+        }
+
+        test('ends the pending signature and lets the next request reach the replugged device', async () => {
+            const _signMessage = vi
+                .fn()
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValueOnce('result');
+            addPropertyToTrx('_signPersonalMessage', _signMessage);
+            const wallet = new LedgerWallet({});
+            await wallet.connect({ account: { address: 'address', index: 0 } });
+
+            const pending = wallet.signPersonalMessage('first');
+            const queued = wallet.signPersonalMessage('second');
+            await waitFor(() => expect(_signMessage).toHaveBeenCalledTimes(1));
+            const unplugged = unplugLastTransport();
+            addPropertyToTransport('_close', undefined);
+
+            await expect(pending).rejects.toThrow('The Ledger device was disconnected');
+            await expect(queued).resolves.toBe('result');
+            expect(_signMessage).toHaveBeenCalledTimes(2);
+            expect(unplugged.disconnectListeners.size).toBe(0);
+        });
+
+        test('ends a pending address confirmation', async () => {
+            const _getAddress = vi
+                .fn()
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValueOnce({ address: 'address', publicKey: 'key' });
+            addPropertyToTrx('_getAddress', _getAddress);
+            const wallet = new LedgerWallet({});
+
+            const confirming = wallet.getAddress(0, true);
+            await waitFor(() => expect(_getAddress).toHaveBeenCalledTimes(1));
+            unplugLastTransport();
+            addPropertyToTransport('_close', undefined);
+
+            await expect(confirming).rejects.toThrow('The Ledger device was disconnected');
+            await expect(wallet.getAddress(0, false)).resolves.toEqual({ address: 'address', publicKey: 'key' });
+        });
     });
 });

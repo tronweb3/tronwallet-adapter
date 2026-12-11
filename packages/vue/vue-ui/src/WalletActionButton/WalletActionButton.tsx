@@ -6,7 +6,7 @@ import { Collapse } from './Collapse.js';
 import { useWalletModal } from '../useWalletModal.js';
 import { copyData, createWrapperAndAppendToBody, getRelatedPosition } from '../utils.js';
 import type { CSSProperties, PropType, Ref, UnwrapRef } from 'vue';
-import { defineComponent, ref, onMounted, onUnmounted, onBeforeMount } from 'vue';
+import { defineComponent, ref, onMounted, onUnmounted } from 'vue';
 function useRef<T>(initialValue: T | (() => T)): [Ref<T>, (v: T) => void] {
     const v = typeof initialValue === 'function' ? (initialValue as () => T)() : initialValue;
     const state = ref<T>(v);
@@ -62,7 +62,7 @@ export const WalletActionButton = defineComponent({
             hideDropdown();
         }
         function openDropdown() {
-            if (!wrapperRef.value) {
+            if (!wrapperRef.value || !element) {
                 return;
             }
             const offsetParent = element.offsetParent as HTMLElement;
@@ -94,14 +94,17 @@ export const WalletActionButton = defineComponent({
             document.removeEventListener('touchstart', listener);
         });
 
-        let collapseId: string, element: HTMLElement;
-        onBeforeMount(() => {
+        // Created on mount, which never runs during server rendering, so the dropdown is only
+        // rendered once its Teleport target exists instead of teleporting to `#undefined`.
+        const collapseId = ref('');
+        let element: HTMLElement | null = null;
+        onMounted(() => {
             element = createWrapperAndAppendToBody();
             element.style.position = 'absolute';
-            collapseId = element.id;
+            collapseId.value = element.id;
         });
         onUnmounted(() => {
-            document.body.removeChild(element);
+            element && document.body.removeChild(element);
         });
 
         return () =>
@@ -139,28 +142,30 @@ export const WalletActionButton = defineComponent({
                                 : address.value.slice(0, 4) + '...' + address.value.slice(-4)}
                         </Button>
                     )}
-                    <Collapse
-                        className="adapter-dropdown-collapse"
-                        isOpen={dropdownVisible.value}
-                        telePortId={collapseId}
-                        {...(!address.value ? { onMouseEnter: openDropdown, onMouseLeave: hideDropdown } : {})}
-                    >
-                        <ul ref={nodeRef} class="adapter-dropdown-list" role="menu">
-                            {address.value && (
-                                <li onClick={copyAddress} class="adapter-dropdown-list-item" role="menuitem">
-                                    {copied.value ? 'Copied' : 'Copy address'}
+                    {collapseId.value && (
+                        <Collapse
+                            className="adapter-dropdown-collapse"
+                            isOpen={dropdownVisible.value}
+                            telePortId={collapseId.value}
+                            {...(!address.value ? { onMouseEnter: openDropdown, onMouseLeave: hideDropdown } : {})}
+                        >
+                            <ul ref={nodeRef} class="adapter-dropdown-list" role="menu">
+                                {address.value && (
+                                    <li onClick={copyAddress} class="adapter-dropdown-list-item" role="menuitem">
+                                        {copied.value ? 'Copied' : 'Copy address'}
+                                    </li>
+                                )}
+                                <li onClick={changeWallet} class="adapter-dropdown-list-item" role="menuitem">
+                                    Change wallet
                                 </li>
-                            )}
-                            <li onClick={changeWallet} class="adapter-dropdown-list-item" role="menuitem">
-                                Change wallet
-                            </li>
-                            {address.value && (
-                                <li onClick={handleDisconnect} class="adapter-dropdown-list-item" role="menuitem">
-                                    Disconnect
-                                </li>
-                            )}
-                        </ul>
-                    </Collapse>
+                                {address.value && (
+                                    <li onClick={handleDisconnect} class="adapter-dropdown-list-item" role="menuitem">
+                                        Disconnect
+                                    </li>
+                                )}
+                            </ul>
+                        </Collapse>
+                    )}
                 </div>
             );
     },

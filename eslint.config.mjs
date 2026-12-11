@@ -30,7 +30,6 @@ export default defineConfig(
             '**/.claude/**',
             'eslint.config.mjs',
             '**/.next/**',
-            'demos/**/.next/**',
             '**/.prettierignore',
             '**/.parcel-cache/**',
             '**/.swc/**',
@@ -39,7 +38,6 @@ export default defineConfig(
             'packages/**/lib/**',
             '**/build/**',
             '**/dist/**',
-            'demos/**/dist/**',
             'packages/**/dist/**',
             '**/out/**',
             '**/public/**',
@@ -82,7 +80,7 @@ export default defineConfig(
     },
     // React 专用配置
     {
-        files: ['packages/react/**/*.{ts,tsx}', 'demos/dev-demo/**/*.{ts,tsx}', 'demos/react-ui/**/*.{ts,tsx}'],
+        files: ['packages/react/**/*.{ts,tsx}'],
         plugins: {
             react: reactPlugin,
             'react-hooks': reactHooksPlugin,
@@ -103,7 +101,7 @@ export default defineConfig(
         },
     },
     {
-        files: ['packages/vue/**/*.{js,ts,vue}', 'demos/vue-ui/**/*.{js,ts,vue}'],
+        files: ['packages/vue/**/*.{js,ts,vue}'],
         languageOptions: {
             parser: vueParser,
             parserOptions: {
@@ -129,19 +127,6 @@ export default defineConfig(
             ...sharedTsRules,
             'vue/multi-word-component-names': 'off',
             'no-undef': 'off',
-        },
-    },
-    {
-        files: ['demos/**/*'],
-        rules: {
-            'require-extensions/require-extensions': 'off',
-            '@typescript-eslint/no-unused-vars': 'off',
-        },
-    },
-    {
-        files: ['demos/dev-demo/**/*', 'demos/react-ui/**/*'],
-        rules: {
-            'react-hooks/exhaustive-deps': 'off',
         },
     },
     {

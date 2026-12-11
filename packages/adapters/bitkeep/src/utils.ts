@@ -1,7 +1,9 @@
 import { isInMobileBrowser } from '@tronweb3/tronwallet-abstract-adapter';
 
 export function supportBitgetWallet() {
-    return !!window.tronLink && (window as any).isBitKeep;
+    // The adapter talks to `window.bitkeep.tronLink`; `window.tronLink` and `isBitKeep` alone
+    // can be set while that provider is missing, and the wallet then cannot connect.
+    return !!(window as any).isBitKeep && !!window.bitkeep?.tronLink;
 }
 
 export function openBitgetWallet() {

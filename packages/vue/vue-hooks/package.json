@@ -1,6 +1,6 @@
 {
     "name": "@tronweb3/tronwallet-adapter-vue-hooks",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "description": "A `useWallet()` hook to make it easy to interact with Tron wallets.",
     "keywords": [
         "TRON",
@@ -39,6 +39,9 @@
         "clean": "shx mkdir -p lib && shx rm -rf lib",
         "package": "shx echo '{ \"type\": \"commonjs\" }' > lib/cjs/package.json",
         "test": "vitest run"
+    },
+    "peerDependencies": {
+        "vue": "^3.3.0"
     },
     "dependencies": {
         "@tronweb3/tronwallet-abstract-adapter": "workspace:^",

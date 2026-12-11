@@ -223,15 +223,17 @@ describe('GuardaAdapter', () => {
         });
     });
 
-    describe('setState (no guard — unlike other adapters)', () => {
-        test('always emits stateChanged even when state is unchanged', () => {
+    describe('setState guard', () => {
+        test('emits stateChanged only when the state changes', () => {
             const adapter = new GuardaAdapter();
             (adapter as any)._readyState = WalletReadyState.Found;
             (adapter as any)._state = AdapterState.Loading;
             const onState = vi.fn();
             adapter.on('stateChanged', onState);
             (adapter as any).setState(AdapterState.Loading);
-            expect(onState).toHaveBeenCalledWith(AdapterState.Loading);
+            expect(onState).not.toHaveBeenCalled();
+            (adapter as any).setState(AdapterState.Disconnect);
+            expect(onState).toHaveBeenCalledWith(AdapterState.Disconnect);
         });
     });
 });

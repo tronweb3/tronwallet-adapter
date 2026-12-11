@@ -60,6 +60,11 @@ export class GuardaAdapter extends AddonAdapter {
         this._wallet = null;
         this._address = null;
 
+        if (!isInBrowser()) {
+            this._readyState = WalletReadyState.NotFound;
+            this.setState(AdapterState.NotFound);
+            return;
+        }
         if (supportGuarda()) {
             this._readyState = WalletReadyState.Found;
             this._updateWallet();
@@ -257,8 +262,11 @@ export class GuardaAdapter extends AddonAdapter {
     }
 
     private setState(state: AdapterState) {
-        this._state = state;
-        this.emit('stateChanged', state);
+        const preState = this.state;
+        if (state !== preState) {
+            this._state = state;
+            this.emit('stateChanged', state);
+        }
     }
     protected _openAppByDeepLinkIfNeed() {
         return false;

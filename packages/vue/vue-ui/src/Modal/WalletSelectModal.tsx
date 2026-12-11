@@ -3,7 +3,7 @@ import type { Wallet } from '@tronweb3/tronwallet-adapter-vue-hooks';
 import { AdapterState } from '@tronweb3/tronwallet-abstract-adapter';
 import { VuePortal } from './VuePortal.js';
 import { WalletItem } from '../WalletItem.js';
-import { computed, defineComponent, onBeforeMount, onMounted, onUnmounted, ref } from 'vue';
+import { computed, defineComponent, onMounted, onUnmounted, ref } from 'vue';
 import { createWrapperAndAppendToBody } from '../utils.js';
 
 export const WalletSelectModal = defineComponent({
@@ -26,14 +26,16 @@ export const WalletSelectModal = defineComponent({
 
         const closeOnEscapeKey = (e: any) => (e.key === 'Escape' ? emit('close') : null);
 
-        onBeforeMount(() => {
+        // The portal renders only after mount. On the server, Teleport content is not part of the
+        // page HTML, so rendering it during hydration would not match what the server sent.
+        const portalReady = ref(false);
+        onMounted(() => {
             element = document.querySelector(`#${wrapperId}`);
             if (!element) {
                 element = createWrapperAndAppendToBody(wrapperId);
                 systemCreated = true;
             }
-        });
-        onMounted(() => {
+            portalReady.value = true;
             document.body.addEventListener('keydown', closeOnEscapeKey);
         });
         onUnmounted(() => {
@@ -48,36 +50,37 @@ export const WalletSelectModal = defineComponent({
             emit('close');
         };
 
-        return () => (
-            <VuePortal wrapperId={wrapperId}>
-                <div
-                    data-testid="wallet-select-modal"
-                    class={['adapter-modal', props.visible && 'adapter-modal-fade-in']}
-                >
-                    <div class="adapter-modal-wrapper">
-                        <div class="adapter-modal-header">
-                            <button onClick={() => emit('close')} class="close-button" tabindex={0}></button>
-                            <div class="adapter-modal-title">
-                                Connect a wallet on
-                                <br />
-                                Tron to continue
+        return () =>
+            portalReady.value && (
+                <VuePortal wrapperId={wrapperId}>
+                    <div
+                        data-testid="wallet-select-modal"
+                        class={['adapter-modal', props.visible && 'adapter-modal-fade-in']}
+                    >
+                        <div class="adapter-modal-wrapper">
+                            <div class="adapter-modal-header">
+                                <button onClick={() => emit('close')} class="close-button" tabindex={0}></button>
+                                <div class="adapter-modal-title">
+                                    Connect a wallet on
+                                    <br />
+                                    Tron to continue
+                                </div>
+                            </div>
+
+                            <div class="adapter-list">
+                                {walletsList.value.map((wallet) => (
+                                    <WalletItem
+                                        key={wallet.adapter.name}
+                                        wallet={wallet}
+                                        onClick={() => {
+                                            onWalletClick(wallet);
+                                        }}
+                                    ></WalletItem>
+                                ))}
                             </div>
                         </div>
-
-                        <div class="adapter-list">
-                            {walletsList.value.map((wallet) => (
-                                <WalletItem
-                                    key={wallet.adapter.name}
-                                    wallet={wallet}
-                                    onClick={() => {
-                                        onWalletClick(wallet);
-                                    }}
-                                ></WalletItem>
-                            ))}
-                        </div>
                     </div>
-                </div>
-            </VuePortal>
-        );
+                </VuePortal>
+            );
     },
 });

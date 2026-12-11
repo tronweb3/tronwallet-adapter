@@ -1,4 +1,4 @@
-import { h } from 'vue';
+import { h, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { describe, test, expect, beforeEach } from 'vitest';
 import { TronLinkAdapter } from '@tronweb3/tronwallet-adapter-tronlink';
@@ -25,8 +25,10 @@ beforeEach(() => {
 });
 
 describe('WalletSelectModal', () => {
-    test('should not render a stray class when closed', () => {
+    test('should not render a stray class when closed', async () => {
         mountModal(false);
+        // The modal renders its portal after mount.
+        await nextTick();
         const classes = modalEl()?.className.split(/\s+/).filter(Boolean) ?? [];
 
         expect(classes).toContain('adapter-modal');
@@ -35,8 +37,10 @@ describe('WalletSelectModal', () => {
         expect(classes).not.toContain('false');
     });
 
-    test('should apply the fade-in class when visible', () => {
+    test('should apply the fade-in class when visible', async () => {
         mountModal(true);
+        // The modal renders its portal after mount.
+        await nextTick();
         const classes = modalEl()?.className.split(/\s+/).filter(Boolean) ?? [];
 
         expect(classes).toContain('adapter-modal');

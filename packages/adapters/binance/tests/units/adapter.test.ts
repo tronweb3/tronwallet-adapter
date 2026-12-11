@@ -371,6 +371,30 @@ describe('BinanceWalletAdapter', () => {
             expect(net.chainId).toBe('0x2b6653dc');
         });
 
+        it('keeps a WalletConnect fallback connection when no injected provider is found', async () => {
+            const adapter = makeAdapter({
+                walletConnectConfig: { network: 'Nile' } as any,
+            });
+            // Let the constructor's failed detection leave the cache, as it has long before a
+            // real dapp calls network(); otherwise _checkWallet() replays it and skips re-detection.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            (adapter as any)._readyState = WalletReadyState.NotFound;
+            (adapter as any)._state = AdapterState.Connected;
+            (adapter as any)._address = ADDRESS;
+            (adapter as any)._walletConnectAdapter = { address: ADDRESS } as any;
+            (adapter as any)._provider = null;
+            const onStateChanged = vi.fn();
+            adapter.on('stateChanged', onStateChanged);
+
+            const net = await adapter.network();
+
+            expect(net.networkType).toBe(NetworkType.Nile);
+            expect(net.chainId).toBe('0xcd8690dc');
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(adapter.address).toBe(ADDRESS);
+            expect(onStateChanged).not.toHaveBeenCalled();
+        });
+
         it('returns NetworkType.Unknown for an unknown WalletConnect network', async () => {
             const adapter = makeAdapter({
                 walletConnectConfig: { network: 'UnknownNet' } as any,
@@ -383,6 +407,27 @@ describe('BinanceWalletAdapter', () => {
             const net = await adapter.network();
             expect(net.networkType).toBe(NetworkType.Unknown);
             expect(net.chainId).toBe('');
+        });
+
+        it.each([
+            ['0x2b6653dc', NetworkType.Mainnet, '0x2b6653dc'],
+            ['0X94A9059E', NetworkType.Shasta, '0x94a9059e'],
+            ['tron:0xcd8690dc', NetworkType.Nile, '0xcd8690dc'],
+            ['728126428', NetworkType.Mainnet, '0x2b6653dc'],
+            ['tron:3448148188', NetworkType.Nile, '0xcd8690dc'],
+            ['0xdeadbeef', NetworkType.Unknown, '0xdeadbeef'],
+        ])('accepts the WalletConnect network %s given as a chain ID', async (network, networkType, chainId) => {
+            const adapter = makeAdapter({
+                walletConnectConfig: { network } as any,
+            });
+            (adapter as any)._readyState = WalletReadyState.Found;
+            (adapter as any)._state = AdapterState.Connected;
+            (adapter as any)._walletConnectAdapter = { address: ADDRESS } as any;
+            (adapter as any)._provider = null;
+
+            const net = await adapter.network();
+            expect(net.networkType).toBe(networkType);
+            expect(net.chainId).toBe(chainId);
         });
 
         it('maps a known getChainId() return value through chainIdNetworkMap', async () => {

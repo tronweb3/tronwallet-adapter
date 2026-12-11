@@ -57,6 +57,8 @@ describe('when tronlink is avaliable', () => {
 
         test('actionButton exist after select a wallet when autoConnect enabled', async () => {
             container = makeSut();
+            // The modal renders its portal after mount.
+            await nextTick();
             const selectButton = container.getComponent(WalletSelectButton);
             selectButton.trigger('click');
             expect(container.getComponent(WalletSelectModal)).not.toBeNull();
@@ -73,8 +75,10 @@ describe('when tronlink is avaliable', () => {
             localStorage.setItem('tronAdapterName', '"TronLink"');
         });
 
-        test('actionButton should exist when autoConnect enabled', () => {
+        test('actionButton should exist when autoConnect enabled', async () => {
             container = makeSut({});
+            // The saved selection is read after mount, so wait for the re-render.
+            await nextTick();
             expect(getByTestId('wallet-action-button')).not.toBeNull();
         });
     });
@@ -94,6 +98,8 @@ describe('when tronlink is not avaliable', () => {
         test('should open website after select a wallet', async () => {
             vi.useFakeTimers();
             container = makeSut();
+            // The modal renders its portal after mount.
+            await nextTick();
             getByTestId('wallet-select-button').trigger('click');
             const walletItems = container.findAllComponents(WalletItem);
             expect(walletItems.length).toBeGreaterThan(0);
@@ -141,6 +147,8 @@ describe('when tronlink is avaliable but not ready', () => {
         });
         test('should work fine when autoConnect enabled', async () => {
             container = makeSut();
+            // The saved selection is read after mount, so wait for the re-render.
+            await nextTick();
             expect(getByTestId('wallet-connect-button')).not.toBeNull();
             vi.advanceTimersByTime(1300);
             await wait();
@@ -148,6 +156,8 @@ describe('when tronlink is avaliable but not ready', () => {
         });
         test('should work fine when autoConnect disabled', async () => {
             container = makeSutNoAutoConnect();
+            // The saved selection is read after mount, so wait for the re-render.
+            await nextTick();
             expect(getByTestId('wallet-connect-button')).not.toBeNull();
 
             await getByTestId('wallet-connect-button').trigger('click');

@@ -229,7 +229,23 @@ describe('signTransaction()', async () => {
         const res = await adapter.signTransaction(transaction);
         expect(res).toEqual('signed transaction');
         expect(_signTransaction).toHaveBeenCalledTimes(1);
-        expect(_signTransaction).toHaveBeenCalledWith(transaction);
+        expect(_signTransaction).toHaveBeenCalledWith(transaction, { fallbackToHashSign: true });
+    });
+
+    test('should drop the signature when the wallet is disconnected while the user confirms', async () => {
+        let confirm: () => void = () => undefined;
+        const _signTransaction = vi.fn(() => new Promise((resolve) => (confirm = () => resolve('signed transaction'))));
+        addPropertyToLedgerWallet('_signTransaction', _signTransaction);
+        const adapter = new LedgerAdapter();
+        adapter.on('error', () => undefined);
+        await adapter.connect();
+
+        const signing = adapter.signTransaction(transaction);
+        await waitFor(() => expect(_signTransaction).toHaveBeenCalledTimes(1));
+        await adapter.disconnect();
+        confirm();
+
+        await expect(signing).rejects.toBeInstanceOf(WalletDisconnectedError);
     });
 
     test('should throw error when signTransaction throw error', async () => {
@@ -248,15 +264,9 @@ describe('signTransaction()', async () => {
         });
     });
 
-    test('should use hash sign when "Too many bytes to encode" error occurs', async () => {
-        const _signTransaction = vi.fn(() => {
-            throw new Error('Too many bytes to encode');
-        });
-        const _signTransactionHash = vi.fn(() => {
-            return Promise.resolve('signed by hash');
-        });
+    test('should ask the wallet to fall back to hash signing by default', async () => {
+        const _signTransaction = vi.fn(() => Promise.resolve('signed by hash'));
         addPropertyToLedgerWallet('_signTransaction', _signTransaction);
-        addPropertyToLedgerWallet('_signTransactionHash', _signTransactionHash);
 
         const adapter = new LedgerAdapter();
         await adapter.connect();
@@ -264,11 +274,10 @@ describe('signTransaction()', async () => {
         const res = await adapter.signTransaction(transaction);
         expect(res).toEqual('signed by hash');
         expect(_signTransaction).toHaveBeenCalledTimes(1);
-        expect(_signTransactionHash).toHaveBeenCalledTimes(1);
-        expect(_signTransactionHash).toHaveBeenCalledWith(transaction);
+        expect(_signTransaction).toHaveBeenCalledWith(transaction, { fallbackToHashSign: true });
     });
 
-    test('should throw error when "Too many bytes to encode" occurs and fallbackToHashSign is false', async () => {
+    test('should pass fallbackToHashSign: false to the wallet', async () => {
         const _signTransaction = vi.fn(() => {
             throw new Error('Too many bytes to encode');
         });
@@ -282,7 +291,7 @@ describe('signTransaction()', async () => {
         await expect(adapter.signTransaction(transaction, { fallbackToHashSign: false })).rejects.toThrow(
             WalletSignTransactionError
         );
-        expect(_signTransaction).toHaveBeenCalledTimes(1);
+        expect(_signTransaction).toHaveBeenCalledWith(transaction, { fallbackToHashSign: false });
         expect(_signTransactionHash).not.toHaveBeenCalled();
     });
 });

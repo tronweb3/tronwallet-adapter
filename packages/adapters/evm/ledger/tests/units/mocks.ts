@@ -14,7 +14,19 @@ export const MOCK_S = '51e41d3d574051f4b7f44e99d74bb66e5f7a0f5e5f7a0f5e5f7a0f5e5
 
 export function createTransportMock() {
     const close = vi.fn().mockResolvedValue(undefined);
-    return { close };
+    const disconnectListeners = new Set<(error?: unknown) => void>();
+    const on = vi.fn((event: string, cb: (error?: unknown) => void) => {
+        if (event === 'disconnect') disconnectListeners.add(cb);
+    });
+    const off = vi.fn((event: string, cb: (error?: unknown) => void) => {
+        if (event === 'disconnect') disconnectListeners.delete(cb);
+    });
+    /** Unplug the device: like the real WebHID transport, emit `disconnect` and never finish `close()`. */
+    const unplug = () => {
+        close.mockReturnValue(new Promise<void>(() => undefined));
+        disconnectListeners.forEach((cb) => cb(new Error('DisconnectedDevice')));
+    };
+    return { close, on, off, unplug, disconnectListeners };
 }
 
 export function createEthMock() {

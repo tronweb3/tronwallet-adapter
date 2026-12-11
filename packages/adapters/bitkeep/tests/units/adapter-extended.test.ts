@@ -172,4 +172,137 @@ describe('BitKeepAdapter - extended', () => {
             await expect(res).resolves.toBe(false);
         });
     });
+
+    describe('detection and readiness polling', () => {
+        beforeEach(() => {
+            (window as any).tronLink = {};
+            (window as any).isBitKeep = true;
+        });
+        afterEach(() => {
+            delete (window as any).bitkeep;
+        });
+
+        test('reports NotFound and does not poll when window.bitkeep.tronLink is missing', async () => {
+            (window as any).bitkeep = {};
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            await vi.advanceTimersByTimeAsync(1500);
+
+            expect(adapter.readyState).toBe(WalletReadyState.NotFound);
+            expect(adapter.state).toBe(AdapterState.NotFound);
+            expect((adapter as any).checkReadyInterval).toBeNull();
+        });
+
+        test('stops polling at checkTimeout when the wallet never becomes ready', async () => {
+            const wallet = makeWallet();
+            wallet.tron.ready = false;
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            await vi.advanceTimersByTimeAsync(0);
+            expect((adapter as any).checkReadyInterval).not.toBeNull();
+
+            await vi.advanceTimersByTimeAsync(1500);
+            expect((adapter as any).checkReadyInterval).toBeNull();
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+        });
+
+        test('connects once an injected wallet becomes ready', async () => {
+            const wallet = makeWallet();
+            wallet.tron.ready = false;
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            wallet.tron.ready = true;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect((adapter as any).checkReadyInterval).toBeNull();
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(adapter.address).toBe(ADDRESS);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('does not emit connect when the security check rejects the newly ready wallet', async () => {
+            const wallet = makeWallet();
+            wallet.tron.ready = false;
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+
+            vi.spyOn(adapter as any, 'checkSecurity').mockRejectedValue(new Error('blocked'));
+            wallet.tron.ready = true;
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(onConnect).not.toHaveBeenCalled();
+        });
+
+        test('stays disconnected without connect when a ready wallet has no address', async () => {
+            const wallet = makeWallet('');
+            (window as any).bitkeep = { tronLink: wallet.tron, tronWeb: wallet.tronWeb };
+            const adapter = new BitKeepAdapter({ checkTimeout: 1000 });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(1500);
+
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+            expect(adapter.connected).toBe(false);
+            expect(adapter.address).toBeNull();
+            expect(onConnect).not.toHaveBeenCalled();
+            expect((adapter as any).checkReadyInterval).toBeNull();
+        });
+    });
+
+    describe('connect is emitted once per connection', () => {
+        function install(ready: boolean) {
+            // A wallet that is not ready yet has no account either.
+            const wallet = makeWallet(ready ? ADDRESS : '');
+            const tronLink: any = { ...wallet.tron, ready, tronWeb: wallet.tronWeb };
+            (window as any).isBitKeep = true;
+            (window as any).bitkeep = { tronLink, tronWeb: wallet.tronWeb };
+            return tronLink;
+        }
+        afterEach(() => {
+            (window as any).bitkeep = undefined;
+        });
+
+        test('when the user approves while the ready poll is still running', async () => {
+            const tronLink = install(false);
+            tronLink.request.mockImplementation(async () => {
+                await new Promise((r) => setTimeout(r, 500));
+                tronLink.ready = true;
+                tronLink.tronWeb.defaultAddress.base58 = ADDRESS;
+                return { code: 200 };
+            });
+            const adapter = new BitKeepAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(adapter.state).toBe(AdapterState.Disconnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+
+        test('when connect() is called before the initial restore finishes', async () => {
+            const tronLink = install(true);
+            tronLink.request.mockResolvedValue({ code: 200 });
+            const adapter = new BitKeepAdapter({ openAppWithDeeplink: false });
+            const onConnect = vi.fn();
+            adapter.on('connect', onConnect);
+
+            await Promise.all([adapter.connect(), vi.advanceTimersByTimeAsync(3000)]);
+
+            expect(adapter.state).toBe(AdapterState.Connected);
+            expect(onConnect).toHaveBeenCalledTimes(1);
+            expect(onConnect).toHaveBeenCalledWith(ADDRESS);
+        });
+    });
 });

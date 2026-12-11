@@ -2,4 +2,4 @@
 . "$(dirname -- "$0")/_/husky.sh"
 
 echo "📦 Running build & test..."
-pnpm build && pnpm test && pnpm build-demos
+pnpm build && pnpm test
