@@ -1,6 +1,6 @@
 {
     "name": "@tronweb3/tronwallet-adapter-walletconnect",
-    "version": "3.1.0",
+    "version": "3.1.1",
     "description": "Wallet adapter for WalletConnect wallet.",
     "keywords": [
         "TRON",
@@ -43,8 +43,7 @@
     },
     "dependencies": {
         "@tronweb3/tronwallet-abstract-adapter": "workspace:^",
-        "@tronweb3/walletconnect-tron": "4.0.3",
-        "@walletconnect/modal": "2.6.2",
+        "@tronweb3/walletconnect-tron": "4.0.4",
         "@walletconnect/types": "2.23.9"
     },
     "devDependencies": {

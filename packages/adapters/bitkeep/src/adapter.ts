@@ -70,17 +70,10 @@ export class BitKeepAdapter extends AddonAdapter {
         }
         if (supportBitgetWallet()) {
             this._readyState = WalletReadyState.Found;
-            this._updateWallet().then(() => {
-                if (this.connected) {
-                    this.emit('connect', this.address || '');
-                }
-            });
+            // `_updateWallet` emits `connect` itself when it restores a connection.
+            void this._updateWallet();
         } else {
-            this._checkWallet().then(() => {
-                if (this.connected) {
-                    this.emit('connect', this.address || '');
-                }
-            });
+            void this._checkWallet();
         }
     }
 
@@ -139,8 +132,10 @@ export class BitKeepAdapter extends AddonAdapter {
                 wallet?.tronWeb.defaultAddress?.base58 || window.bitkeep?.tronWeb?.defaultAddress?.base58
             );
             this.setAddress(address);
-            this.setState(AdapterState.Connected);
-            this.emit('connect', this.address || '');
+            // The ready poll or the initial restore may have connected while the request was open.
+            if (this.setState(AdapterState.Connected)) {
+                this.emit('connect', this.address || '');
+            }
         } catch (error: any) {
             const err = error instanceof WalletError ? error : new WalletConnectionError(error?.message, error);
             this.emit('error', err);
@@ -231,16 +226,18 @@ export class BitKeepAdapter extends AddonAdapter {
         let times = 0;
         const maxTimes = Math.floor(this.config.checkTimeout / 200);
         const check = async () => {
-            if (this._wallet && this._wallet?.tron.ready) {
+            // Count the tick before touching the wallet, so a throw below can never keep the
+            // interval from reaching its timeout.
+            if (times++ > maxTimes) {
+                this.checkReadyInterval && clearInterval(this.checkReadyInterval);
+                this.checkReadyInterval = null;
+                return;
+            }
+            // `tron` is undefined when `window.bitkeep.tronLink` was missing at `_updateWallet`.
+            if (this._wallet?.tron?.ready) {
                 this.checkReadyInterval && clearInterval(this.checkReadyInterval);
                 this.checkReadyInterval = null;
                 await this._updateWallet();
-                this.emit('connect', this.address || '');
-            } else if (times > maxTimes) {
-                this.checkReadyInterval && clearInterval(this.checkReadyInterval);
-                this.checkReadyInterval = null;
-            } else {
-                times++;
             }
         };
         this.checkReadyInterval = setInterval(check, 200);
@@ -317,13 +314,14 @@ export class BitKeepAdapter extends AddonAdapter {
             } else {
                 const tronWeb = window.bitkeep?.tronWeb as unknown as TronWeb;
                 this._wallet = {
-                    tron: window.bitkeep.tronLink as unknown as TronLinkWallet,
+                    tron: window.bitkeep?.tronLink as unknown as TronLinkWallet,
                     tronWeb,
                 };
             }
             const ready = this._wallet.tron?.ready;
-            address = ready ? this._wallet.tronWeb.defaultAddress?.base58 || null : '';
-            if (ready) {
+            address = ready ? this._wallet.tronWeb?.defaultAddress?.base58 || null : null;
+            // A ready wallet can still have no account, e.g. while locked; that is not a connection.
+            if (ready && address) {
                 // Only run the security check once the wallet is actually connected.
                 try {
                     await this.checkSecurity();
@@ -335,7 +333,9 @@ export class BitKeepAdapter extends AddonAdapter {
                 state = AdapterState.Connected;
             } else {
                 state = AdapterState.Disconnect;
-                this.checkForWalletReady();
+                if (!ready) {
+                    this.checkForWalletReady();
+                }
             }
         } else {
             this._wallet = null;
@@ -343,19 +343,23 @@ export class BitKeepAdapter extends AddonAdapter {
             state = AdapterState.NotFound;
         }
         this.setAddress(address);
-        this.setState(state);
+        // Emit only on the transition, so a connect() that already got here does not repeat it.
+        if (this.setState(state) && state === AdapterState.Connected) {
+            this.emit('connect', address || '');
+        }
     };
 
     private setAddress(address: string | null) {
         this._address = address;
     }
 
-    private setState(state: AdapterState) {
+    /** @returns whether the state changed */
+    private setState(state: AdapterState): boolean {
         const preState = this.state;
-        if (state !== preState) {
-            this._state = state;
-            this.emit('stateChanged', state);
-        }
+        if (state === preState) return false;
+        this._state = state;
+        this.emit('stateChanged', state);
+        return true;
     }
     protected _openAppByDeepLinkIfNeed(): boolean {
         if (this.config.openAppWithDeeplink === false) {

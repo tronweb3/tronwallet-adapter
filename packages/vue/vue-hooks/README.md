@@ -16,8 +16,6 @@ npm install @tronweb3/tronwallet-adapter-vue-hooks @tronweb3/tronwallet-abstract
 
 You can provide a `onError` callback to handle various errors such as `WalletConnectionError`, `WalletNotFoundError`.
 
-Here is a [Demo project](https://github.com/tronweb3/tronwallet-adapter/tree/main/demos/vue-ui/vite-app);
-
 ```html
 <script setup>
     import { defineComponent, h } from 'vue';

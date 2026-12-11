@@ -129,11 +129,19 @@ export class LedgerAdapter extends Adapter {
                 throw new WalletDisconnectedError();
             }
             if (preCheck) preCheck();
+            const address = this._address;
+            let result: T;
             try {
-                return await action();
+                result = await action();
             } catch (e: any) {
                 throw new errorClass(e?.message, e);
             }
+            // The user may disconnect or switch accounts while confirming on the device. Drop the
+            // signature then, so the dapp never receives one for a session it has already ended.
+            if (this.state !== AdapterState.Connected || this._address !== address) {
+                throw new WalletDisconnectedError();
+            }
+            return result;
         } catch (error: any) {
             this.emit('error', error);
             throw error;
@@ -151,16 +159,8 @@ export class LedgerAdapter extends Adapter {
     ): Promise<SignedTransaction> {
         const { fallbackToHashSign = true } = options;
         return this._checkAndSign(
-            async () => {
-                try {
-                    return await this._wallet.signTransaction(transaction);
-                } catch (e: any) {
-                    if (fallbackToHashSign && /Too many bytes to encode/.test(e?.message)) {
-                        return await this._wallet.signTransactionHash(transaction);
-                    }
-                    throw e;
-                }
-            },
+            // The wallet falls back to hash signing itself, so both attempts use the same account.
+            () => this._wallet.signTransaction(transaction, { fallbackToHashSign }),
             WalletSignTransactionError,
             () => {
                 if (!txCheck(transaction)) {

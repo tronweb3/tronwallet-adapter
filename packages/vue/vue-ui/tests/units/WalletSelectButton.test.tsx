@@ -40,6 +40,8 @@ describe('WalletSelectButton', () => {
     test('should work fine when select', async () => {
         vi.useFakeTimers();
         container = makeSut({});
+        // The modal renders its portal after mount.
+        await nextTick();
         vi.advanceTimersByTime(500);
         getByTestId('wallet-select-button').trigger('click');
 

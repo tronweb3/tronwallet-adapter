@@ -1,6 +1,6 @@
 {
     "name": "@tronweb3/tronwallet-adapter-metamask-tron",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "description": "Wallet adapter for MetaMask Extension and App Wallet on TRON.",
     "keywords": [
         "TRON",

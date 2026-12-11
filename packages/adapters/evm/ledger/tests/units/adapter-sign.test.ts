@@ -159,3 +159,71 @@ describe('LedgerEvmAdapter.signTransaction', () => {
         });
     });
 });
+
+describe('LedgerEvmAdapter: disconnect while the user confirms on the device', () => {
+    let adapter: LedgerEvmAdapter;
+
+    beforeEach(async () => {
+        Object.defineProperty(globalThis.navigator, 'hid', { value: {}, configurable: true });
+        ethMock = createEthMock();
+        adapter = new LedgerEvmAdapter();
+        await adapter.connect();
+    });
+
+    /** Makes the device method wait until the returned `confirm` is called. */
+    function holdOnDevice(method: ReturnType<typeof vi.fn>, signature: unknown) {
+        let confirm: () => void = () => undefined;
+        method.mockImplementationOnce(() => new Promise((resolve) => (confirm = () => resolve(signature))));
+        return () => confirm();
+    }
+
+    it('drops the transaction signature', async () => {
+        const confirm = holdOnDevice(ethMock.signTransaction, { v: '25', r: MOCK_R, s: MOCK_S });
+        const signing = adapter.signTransaction(LEGACY_TX);
+        await vi.waitFor(() => expect(ethMock.signTransaction).toHaveBeenCalledTimes(1));
+
+        await adapter.disconnect();
+        confirm();
+
+        await expect(signing).rejects.toBeInstanceOf(WalletDisconnectedError);
+    });
+
+    it('drops the message signature', async () => {
+        const confirm = holdOnDevice(ethMock.signPersonalMessage, { v: 27, r: MOCK_R, s: MOCK_S });
+        const signing = adapter.signMessage({ message: 'hello' });
+        await vi.waitFor(() => expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(1));
+
+        await adapter.disconnect();
+        confirm();
+
+        await expect(signing).rejects.toBeInstanceOf(WalletDisconnectedError);
+    });
+
+    it('drops the typed data signature', async () => {
+        const confirm = holdOnDevice(ethMock.signEIP712Message, { v: 28, r: MOCK_R, s: MOCK_S });
+        const signing = adapter.signTypedData({
+            typedData: {
+                domain: { name: 'Test', chainId: 1 },
+                types: { Mail: [{ name: 'contents', type: 'string' }] },
+                primaryType: 'Mail',
+                message: { contents: 'hello' },
+            },
+        });
+        await vi.waitFor(() => expect(ethMock.signEIP712Message).toHaveBeenCalledTimes(1));
+
+        await adapter.disconnect();
+        confirm();
+
+        await expect(signing).rejects.toBeInstanceOf(WalletDisconnectedError);
+    });
+
+    it('still returns the signature when the wallet stays connected', async () => {
+        const confirm = holdOnDevice(ethMock.signPersonalMessage, { v: 27, r: MOCK_R, s: MOCK_S });
+        const signing = adapter.signMessage({ message: 'hello' });
+        await vi.waitFor(() => expect(ethMock.signPersonalMessage).toHaveBeenCalledTimes(1));
+
+        confirm();
+
+        await expect(signing).resolves.toMatch(/^0x[0-9a-f]+$/);
+    });
+});

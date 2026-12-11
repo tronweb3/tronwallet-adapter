@@ -1,6 +1,6 @@
 {
     "name": "@tronweb3/tronwallet-adapter-vue-ui",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "description": "A set of out-of-the-box components to make it easy to interact with Tron wallets.",
     "keywords": [
         "TRON",
@@ -59,6 +59,7 @@
         "@tronweb3/tronwallet-adapter-vue-hooks": "workspace:^",
         "@babel/cli": "7.27.2",
         "@babel/core": "7.29.6",
+        "@babel/preset-env": "7.27.2",
         "@babel/preset-typescript": "7.27.1",
         "@babel/traverse": "7.27.1",
         "@tronweb3/tronwallet-adapter-tronlink": "workspace:^",

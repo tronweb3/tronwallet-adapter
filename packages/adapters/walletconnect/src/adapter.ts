@@ -10,8 +10,8 @@ import {
     WalletSignTransactionError,
     WalletReadyState,
 } from '@tronweb3/tronwallet-abstract-adapter';
-import type { WalletConnectModalConfig } from '@walletconnect/modal';
-export type WalletConnectWeb3ModalConfig = Omit<WalletConnectModalConfig, 'projectId'>;
+import type { WalletConnectWeb3ModalConfig } from './modalConfig.js';
+export type { WalletConnectWeb3ModalConfig } from './modalConfig.js';
 import type { Transaction, SignedTransaction, AdapterName } from '@tronweb3/tronwallet-abstract-adapter';
 import { ChainNetwork } from '@tronweb3/tronwallet-abstract-adapter';
 import type { SignClientTypes } from '@walletconnect/types';

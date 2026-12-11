@@ -113,11 +113,15 @@ export class LedgerEvmAdapter extends Adapter {
         if (!this.connected) {
             throw new WalletDisconnectedError();
         }
+        const address = this.address;
+        let signature: string;
         try {
-            return await this._wallet.signPersonalMessage(message);
+            signature = await this._wallet.signPersonalMessage(message);
         } catch (error: any) {
             throw new WalletSignMessageError(error?.message, error);
         }
+        this.assertSameAccount(address);
+        return signature;
     }
 
     async signTypedData({
@@ -141,11 +145,15 @@ export class LedgerEvmAdapter extends Adapter {
         if (!this.connected) {
             throw new WalletDisconnectedError();
         }
+        const address = this.address;
+        let signature: string;
         try {
-            return await this._wallet.signTypedData(typedData);
+            signature = await this._wallet.signTypedData(typedData);
         } catch (error: any) {
             throw new WalletSignMessageError(error?.message, error);
         }
+        this.assertSameAccount(address);
+        return signature;
     }
 
     async network(): Promise<string> {
@@ -224,6 +232,7 @@ export class LedgerEvmAdapter extends Adapter {
         if (!this.connected) {
             throw new WalletDisconnectedError();
         }
+        const address = this.address;
 
         try {
             // Determine transaction type
@@ -273,6 +282,7 @@ export class LedgerEvmAdapter extends Adapter {
 
             // Sign with Ledger. hw-app-eth expects raw hex WITHOUT the 0x prefix.
             const signature = await this._wallet.signTransaction(bytesToHex(serializedTx).slice(2));
+            this.assertSameAccount(address);
 
             // Ledger already returns the final v (parity for typed txs,
             // EIP-155 adjusted for legacy txs), so no conversion is needed.
@@ -285,7 +295,19 @@ export class LedgerEvmAdapter extends Adapter {
             // Return serialized signed transaction
             return bytesToHex(signedTx.serialize());
         } catch (error: any) {
+            if (error instanceof WalletDisconnectedError) throw error;
             throw new WalletSignTransactionError(`Transaction signing failed: ${error?.message}`, error);
+        }
+    }
+
+    /**
+     * Called after the device returns a signature. The user may disconnect or switch accounts while
+     * confirming on the device; drop the signature then, so the dapp never receives one for a
+     * session it has already ended.
+     */
+    private assertSameAccount(address: string | null) {
+        if (!this.connected || this.address !== address) {
+            throw new WalletDisconnectedError();
         }
     }
 

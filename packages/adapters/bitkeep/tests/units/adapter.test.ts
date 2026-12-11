@@ -28,24 +28,29 @@ afterEach(function () {
 });
 
 describe('utils', () => {
-    test('supportBitgetWallet returns true when both window.tronLink and window.isBitKeep are set', () => {
-        (window as any).tronLink = {};
+    test('supportBitgetWallet returns true when window.isBitKeep and window.bitkeep.tronLink are set', () => {
+        delete (window as any).tronLink;
         (window as any).isBitKeep = true;
+        (window as any).bitkeep = { tronLink: {} };
         expect(supportBitgetWallet()).toBe(true);
     });
-    test('supportBitgetWallet returns false when window.tronLink is missing', () => {
+    test('supportBitgetWallet returns false when window.bitkeep.tronLink is missing', () => {
+        (window as any).tronLink = {};
         (window as any).isBitKeep = true;
-        delete (window as any).tronLink;
+        (window as any).bitkeep = {};
+        expect(supportBitgetWallet()).toBe(false);
+        delete (window as any).bitkeep;
         expect(supportBitgetWallet()).toBe(false);
     });
     test('supportBitgetWallet returns false when window.isBitKeep is falsy', () => {
-        (window as any).tronLink = {};
+        (window as any).bitkeep = { tronLink: {} };
         (window as any).isBitKeep = false;
         expect(supportBitgetWallet()).toBe(false);
     });
     test('openBitgetWallet returns false when supportBitgetWallet is true', () => {
         (window as any).tronLink = {};
         (window as any).isBitKeep = true;
+        (window as any).bitkeep = { tronLink: {} };
         expect(openBitgetWallet()).toBe(false);
     });
     test('openBitgetWallet returns false when not on a mobile browser', () => {
